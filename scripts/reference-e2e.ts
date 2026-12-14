@@ -2,6 +2,7 @@
 import { legacyFixture } from "./legacy-fixture.js";
 import assert from "node:assert/strict";
 import {
+  access,
   mkdtemp,
   mkdir,
   readFile,
@@ -105,10 +106,11 @@ async function sceneBatch(ops: unknown[]) {
     }),
   );
 }
+let loomBrowser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 integration: try {
   for (let n = 0; n < 100; n++) {
     try {
-      await readFile(join(sceneRoot, "runtime.json"));
+      await access(join(sceneRoot, "runtime.json"));
       break;
     } catch {
       if (child.exitCode !== null) throw Error(logs);
@@ -187,22 +189,30 @@ integration: try {
     pid,
     await input({ name: "Alternate" }),
   );
-  const sceneRuntime = JSON.parse(
-    await readFile(join(sceneRoot, "runtime.json"), "utf8"),
-  );
+  loomBrowser = await chromium.launch({ channel: "chrome", headless: true });
+  const loomPage = await loomBrowser.newPage();
+  await loomPage.goto(`http://127.0.0.1:${scenePort}/api/session`);
+  await loomPage.evaluate(async () => {
+    const response = await fetch("/api/session");
+    if (!response.ok)
+      throw Error("Could not start the isolated Loom owner session");
+  });
   async function toggle(targetId: string, enabled: boolean) {
-    const response = await fetch(
-      `http://127.0.0.1:${scenePort}/api/projects/${targetId}/settings`,
-      {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${sceneRuntime.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ meshFoundryEnabled: enabled }),
+    const result = await loomPage.evaluate(
+      async ({ targetId, enabled }) => {
+        const response = await fetch(
+          "/api/projects/" + targetId + "/settings",
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ meshFoundryEnabled: enabled }),
+          },
+        );
+        return { ok: response.ok, body: await response.text() };
       },
+      { targetId, enabled },
     );
-    assert.ok(response.ok, await response.text());
+    assert.ok(result.ok, result.body);
   }
   await assert.rejects(foundry("scene-loom", pid, pid), /handoff is disabled/);
   await toggle(pid, true);
@@ -288,6 +298,8 @@ integration: try {
   assert.equal((await foundry("read", libraryId)).revisions.length, 0);
   assert.deepEqual(await readdir(join(foundryRoot, "blobs")), blobsBefore);
   await toggle(pid, true);
+  await loomBrowser.close();
+  loomBrowser = undefined;
   await foundry("apply", libraryId, baselineBatch);
   assert.equal(
     (await foundry("apply", libraryId, baselineBatch)).replayed,
@@ -574,6 +586,32 @@ integration: try {
   assert.equal((await refs.resume("proof", lostH.id)).status, "failed");
   refs.cli = originalCLI;
   assert.equal((await refs.resume("proof", lostH.id)).status, "completed");
+  // Resume a journal from before Foundry declared the Loom image kind.
+  const legacy = await prepare("untyped-import", ["right-side"]);
+  const legacyPath = join(root, "old-reference.png");
+  const legacyOutput = rs.outputs.find(
+    (output: { view: string }) => output.view === "right-side",
+  );
+  await writeFile(legacyPath, await refs.bytes(legacyOutput.hash));
+  const untyped = await scene(
+    "asset",
+    "import",
+    pid,
+    await input({ path: legacyPath }),
+  );
+  assert.equal(untyped.kind, undefined);
+  await service.store.updateReferences("proof", (p) => {
+    p.handoffs.find(({ id }) => id === legacy.id)!.imported["right-side"] =
+      untyped.id;
+  });
+  const recovered = await refs.resume("proof", legacy.id);
+  assert.equal(recovered.status, "completed", recovered.error ?? "");
+  assert.equal(recovered.imported["right-side"], untyped.id);
+  assert.equal(
+    (await scene("project", "read", pid)).assets[untyped.id].kind,
+    "project-image",
+  );
+
   // Concurrent content + layout edits after dry-run force a fresh additive batch.
   await sceneBatch([
     {
@@ -733,7 +771,14 @@ integration: try {
       .png()
       .toFile(path);
     capacityIds.push(
-      (await scene("asset", "import", pid, await input({ path }))).id,
+      (
+        await scene(
+          "asset",
+          "import",
+          pid,
+          await input({ path, kind: "project-image" }),
+        )
+      ).id,
     );
   }
   await sceneBatch([
@@ -899,6 +944,7 @@ integration: try {
     "PASS: real Blender/CLI selected handoff, exact source integrity, additive preservation, replay/history, lost import/apply responses, concurrent notes/support/layout, portable bundle and browser.",
   );
 } finally {
+  await loomBrowser?.close();
   await service.app.close();
   child.kill("SIGTERM");
   await new Promise<void>((r) => {

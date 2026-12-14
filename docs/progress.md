@@ -619,3 +619,545 @@ Removed the `rehearsal.link` operation, the `rehearsalLink` schema and the `rehe
 ## Asset spec aligned with Rehearsal export — 2026-11-22
 
 `asset.spec` now uses Rehearsal's names and units (`dimensions` [w,h,d], `pivot {anchor, position}`, `clearance[]`, `placementNotes[]`, `scaleReference {asset, label?, height?}`, optional `source`) and accepts `fromRehearsalExport {export, pieceId}`. Version stays 1: the previous shape (`dimensionsMetres`, `clearances`, `anchor`) was never populated, but any project that did store it would now fail to load; none known. Prompts, tests and docs updated.
+
+## Workflow redesign — slice 2a: base family review
+
+The `workflow-redesign` branch starts from local main at `711c847`.
+Project batches can declare a family against an exact 3D base revision and
+record comparison reports for an exact variant revision. The service checks
+source hashes, family membership at submission, declared scalar tolerances
+and exact bone IDs, parent IDs and rest positions. It records missing, extra
+and mismatched measurements as failed checks. Report inputs and verdicts
+survive portable export/import and preserve the original base reference.
+
+Typecheck, 26 tests, production build, formatting and diff checks passed.
+The focused read-only review led to positive dimensional validation, a
+3D-stage requirement, and preserving historical reports independently of
+future changes to a variant's current base pin. The build emitted a bundle
+size advisory. Verification used isolated fixtures. The service compares
+reviewer-supplied measurements. Geometry extraction, live Kairo measurement,
+browser review, amendment previews and repinning were outside this checkpoint.
+
+### Slice 2a-ii — authoritative GLB measurements
+
+The service now derives dimensions, origin and joint positions from each
+pinned GLB on declaration and report submission. Dimensions use transformed
+vertices in the default scene. Joint positions come from named active-skin
+nodes in the exported rest pose. Agent landmark values and GLB-derived values
+carry separate provenance in the report. Conflicting submitted values fail.
+Bone identity and parentage remain exact, with a 1 μm positional allowance
+for export noise. Restore and portable import verify stored derivations
+against the pinned bytes. The revised fixture exercises a real 14-bone GLB,
+a missing skin, noise on either side of the cutoff, mislabeled provenance
+and a forged derived snapshot.
+
+### Slice 2b — owner-approved shared revisions and variant repins
+
+Agents can reserve a shared successor with its current revision, proposed
+invariant change and rationale. The owner approves the displayed list of
+affected variants in the browser. The service checks that approval against
+the exact publication and the final impact list in the atomic batch.
+Publishing the successor leaves earlier pins in place. The owner can move
+one listed variant or all remaining variants at the current project version.
+Repin events preserve the old pin and prior approvals, automatically rerun
+GLB measurements for the new family declaration, and leave new landmark
+evidence pending where needed.
+
+The read-only review identified a gap when a later operation adds a variant
+in the same publication batch and an ambiguity when a family has duplicate
+declarations for the same base pin. The final staged graph is now checked
+and family/base pairs are unique. Regression tests cover both cases as well
+as owner authorization, stale versions, reapproval, one/all repins and
+history preservation. Composition impact and bake staleness will be tied
+to exact composition pins in slice 3.
+
+### Slice 1 — approved checklist concept intake
+
+Foundry imports finalized Rehearsal checklists through the versioned batch
+interface. It verifies the canonical digest and live checklist, creates
+one spec-backed concept request per ticked asset, and pins resulting revisions
+to their source. Replayed and older checklists leave the project unchanged.
+The owner can resolve conflicting build specs and carry an exact eligible
+approval forward. Portable import and restore reject carry history that
+targets a fixture or a revision different from the checklist pin.
+
+The studio uses one standard concept prompt and keeps 3D review available.
+Browser checklist comparisons now use schema-free helpers. The production
+build no longer emits Zod annotation warnings. Vite still advises on the
+main and Three.js chunk sizes.
+
+Typecheck, build, all 28 tests, formatting and diff checks passed. The real
+Rehearsal integration used its pinned Node runtime and canonical temporary
+data paths. It verified owner finalization, CLI export, Foundry intake,
+clipboard contents and rejection after reopening. Desktop and 390 px
+captures were inspected. The Impeccable detector returned advisory findings
+only. Verification used temporary libraries. The full three-tool game trial
+and Loom's checklist acceptance gate remain later work.
+
+## Workflow redesign — slice 3a: composition storage
+
+Foundry now stores a stable composition ID and a linear revision history per
+project. Each published bake pins 3D asset revisions and their relevant
+specs, placement overrides, a game commit, clip provenance and measurements.
+The service validates and owns the GLB, with revision-scoped reads and
+historical blob retention across backup, restore and portable transfer.
+
+Shared amendment previews include exact composition heads and affected
+slots. Owner repin writes a new revision that needs a fresh bake and retains
+earlier bake evidence on its original revision. The owner API requires the
+current project version and exact composition impact. Browser controls for
+composition impact and the combined-asset worktable follow in slice 3b.
+
+Independent review identified a missing stage check for sketches with GLBs
+and a gap in spec pinning. Composition slots now require a study or model
+with a single GLB. Checklist-backed revisions require an imported spec pin
+on bake publication, and legacy specs are snapshotted when applicable.
+
+Typecheck, build, all 29 tests, formatting and diff checks, Chrome regression,
+and the real Rehearsal and Foundry CLI checklist integration passed. The
+composition fixture covered owner/agent separation, stale versions and heads,
+rebakes, historical bake reads, portable integrity, restore and shared blob
+retention. Vite repeated its existing chunk-size advisory. Verification used
+isolated data and the existing technical animation fixtures.
+
+The separate real Scene Loom reference-transfer check rendered the pinned
+GLB, then failed at the first send with `INVALID_ASSET_KIND`. The existing
+Foundry reference import sends a path alone and the Scene Loom attachment
+rule already present in its committed baseline requires `project-image`.
+The transfer path is outside this slice and was reported for coordination.
+
+## Workflow redesign — slice 3b: read-only composition worktable
+
+The project-level Compositions view adds historical revision selection,
+orbit preview and the existing clip transport. Provenance shows exact part
+and spec pins, game commit, bake hash, clip sources and recorded measurements.
+A repin head shows that the bake is out of date and links to the last baked
+revision. Live game drift is shown as unknown because the worktable has no
+game-side comparison source. The browser reads project and bake records
+without publishing changes.
+
+Build, typecheck, 29 unit tests, formatting and diff checks, and the real
+Chrome regression passed. Inspected 1440 px playback and 390 px history and
+repin captures. The independent review's two findings were resolved and
+confirmed in a follow-up. Historical shortcut activation restores keyboard
+focus to the revision selector, and the browser fixture verifies the exact
+checklist digest on the latest bake and its historical revision. The
+Impeccable detector returned 46 advisories and zero blocking findings.
+Vite retained its chunk-size advisory.
+
+## Workflow redesign — slice 3c: composition placement
+
+The owner can adjust the placement of a pinned part with numeric fields
+or a move, rotate and scale gizmo. A save or completed drag records one
+composition revision. Canceled drags leave the previous draft and
+revision intact. New bakes validate exact slot root names and placement
+agreement. Independent roots can preview overrides on the historical
+bake with stale measurements. Coupled roots require a fresh bake.
+Older unmapped bakes remain viewable. The downloaded game patch carries
+the original bake, exact pin, expected game commit and prior and new
+transforms.
+
+Live reach uses the measured rest pelvis joint and an explicit checklist
+scene alignment. Clearance shows asset-local zones transformed into
+composition space. Missing inputs show Unknown. The read-only review
+caught capture loss and invalid drafts during drag, inherited keys in
+reach frames, and legacy clearances using world space. It verified the
+fixes.
+
+Build, typecheck, all 29 tests, Chrome regression, formatting and diff
+checks passed. Chrome verified numeric save, transient gizmo updates to
+reach, canceled drag, committed drag, and patch export. Inspected
+1440 px desktop and 390 px narrow captures. Impeccable reported
+46 advisories and zero anti-patterns. Vite retained its chunk-size
+advisory. All tests used isolated fixtures. No patch was applied to a
+game and no real clip sweep evidence was produced.
+
+### Slice 3c review follow-up
+
+Placement now reports Pass, Fail or Unknown. Reach compares the aligned
+target against a measured limit for that behavior and target channel.
+Clearance reports the nearest rest-pose bounds or how far the boxes
+must move apart. Rotation fields display degrees. Revision selection
+shows the revision number and change, with the ID in the menu details.
+
+Chrome verified both reach and clearance verdicts, live translation and
+cancellation, rotation and scaling, and the desktop and 390 px layouts.
+Build, 29 tests, formatting and diff checks passed. Impeccable reported
+46 advisories and zero anti-patterns.
+
+## Workflow redesign — slice 4: live development mode
+
+Foundry reads Loom's switch through its configured CLI. The studio
+shows the selected asset's mode or the project mode in Compositions.
+It uses current checklist scenes and explicit Loom pins. The strictest
+affected scene wins, and an unavailable or invalid read uses strict
+mode with a Not live label.
+
+A live development read makes parent-stage approval advisory, while
+exact revision ancestry, checklist verification, owner acceptance and
+shared-amendment approval retain their existing rules. Multi-asset
+publication resolves mode on the final staged project. Loom's live
+acceptance consumer keeps the existing Foundry agent project response.
+
+Build, typecheck, all 30 tests, formatting, diff, full Chrome, the real
+Loom CLI development-mode integration and the real Rehearsal checklist
+integration passed. Inspected 1440 px live and 390 px offline captures.
+Impeccable reported 46 advisories and zero anti-patterns. The integration
+used synthetic libraries and verified the unchanged Foundry acceptance
+response. It did not run Loom's full in-game acceptance gate.
+
+## Workflow redesign — slice 5: stage prompts
+
+The standard concept, stage revisions, corrections and independent 3D
+reviews name their stage, measurable checks and handoff. Compositions
+offers Copy game bake prompt for initial and existing builds, including
+fresh bakes after a repin. It carries the exact part and spec pins,
+placements, game commit and clip provenance. The accepted asset handoff
+carries checklist lineage and explicit owner carries and directs the
+receiving agent to Loom's live scene gate.
+
+Build, typecheck, all 30 unit tests, formatting, diff, Chrome clipboard
+checks and the real Rehearsal checklist integration passed. Inspected
+desktop and 390 px composition captures. Impeccable reported 46
+advisories and zero anti-patterns. No game clips were baked for this
+prompt-only slice.
+
+## Workflow redesign — slice 5b: Loom reference transfer
+
+Foundry imports rendered PNGs using Loom's `project-image` classification.
+A resumed transfer with a previously unclassified image retries the same
+bytes and verifies the original ID before attaching the image. The real
+Blender, Loom CLI and Chrome integration passed, including legacy resume,
+source hash integrity, additive attachment, retries and concurrent
+changes. The fixture uses Loom's browser owner session for its settings.
+Production build, 30 tests, formatting and diff checks passed. Both
+libraries and all destinations were synthetic.
+
+## Workflow redesign — slice 6: offline migration and study history
+
+The offline migration previews a plan and binds apply to its digest.
+It refuses protected roots, aliases, active locks and overlapping
+paths. It verifies project structure and owned bytes, publishes an
+independent backup before new output, and preserves unconvertible
+source metadata separately. Kairo keeps its owning Loom project and library
+ID. The archive records the canonical named storyboard separately.
+The inventoried 83 study records move into read-only Compositions
+history, with exact files, decisions, feedback and approvals. Surviving
+models keep their historical parent IDs. A changed inventory requires
+an exact inspect-study manifest. Researcher bodies remain separate.
+
+Invented fixtures verified dry-run, digest mismatch, alias and lock
+rejection, automatic inventory and exact manifest paths, independent
+backup, raw-history reporting, preserved prototypes, portable archive
+round-trip, and archive downloads after clearing live assets. Chrome
+verified archive selection, exact download and read-only controls.
+Build, typecheck, all 31 tests, formatting and diff checks passed.
+No personal library was accessed. The owner still needs to identify
+the canonical body/rig and exact variants and approve the measurement
+basis, landmarks and decisions on failed variants before a family
+declaration can be made.
+
+## Sigil Riposte spell projectile prototype — 2026-11-27
+
+Published `spell-projectile-study-v1` (parent: approved concept
+`spell-projectile-concept-v1`) as an unapproved candidate with Fire, Water and
+Nature in one GLB and a 1.2 s `spell-loop`. Sources, scripts and evidence are in
+ignored `artifacts/spell-projectile-study/`. Blender reopen, GLB validation and
+size checks passed; the studio viewer shows all three. Not device or in-game
+tested. Independent 3D review and owner acceptance remain.
+
+## Sigil Riposte spell projectile correction — 2026-11-27
+
+Published unapproved candidate `spell-projectile-study-v2` (parent study v1):
+dark outline, bright rear cores and Fire fixes. Review findings 01-05 resolved
+against builder renders; 06 (head depth) stays open for the developed model.
+Recorded owner decisions on no element symbols and 0.44 m as maximum head-on
+size. Water droplets reach 0.245 m off axis. Evidence is in ignored
+`artifacts/spell-projectile-study/v2/`. Independent review, owner acceptance and
+device/arena testing remain.
+
+## Sigil Riposte arena floor prototype — 2026-11-28
+
+Published `arena-floor-study-v1` (parent: approved concept
+`arena-floor-concept-v1`) as an unapproved candidate: 8 x 0.1 x 12 m slab,
+top-face pivot, 12 triangles, one material. Sources, scripts and evidence are in
+ignored `artifacts/arena-floor-study/`. Blender reopen, GLB reimport and size
+checks passed. Behind-player renders use an assumed camera, lighting and test
+backdrops: spells stay distinct, incoming Fire is about 2:1 luminance contrast
+against the floor near contact, and the opponent is faint on a light backdrop.
+Independent 3D review, owner acceptance and device testing remain.
+
+## Sigil Riposte 3D arena entry concept intake — 2026-12-03
+
+Verified the live Rehearsal HTTP 200 snapshot against the exact supplied
+revision 2 checklist, spec digest
+`sha256:e7bbbebde557ff28446504ab970a82127c94674b325f104ef8fbe0f1c030b426`.
+Imported it with a single-operation version-checked CLI batch into the
+`sigil_riposte_3d` library. Published four unapproved sketch candidates:
+`clearing-ground-concept-r2-v1`, `forest-clump-concept-r2-v1`,
+`default-female-noodle-mage-concept-r2-v1` and
+`default-male-noodle-mage-concept-r2-v1`. The library is at version 2.
+
+Ground and forest sheets use built-in imagegen. Mage candidates preserve
+hash-verified front, side and rear-side images from female study v5 and male
+study v2 as visual references only, with new-rig requirements recorded.
+No geometry, rigs or prior approvals were transferred. Exact checklist
+lineage and all 12 owned publication files were read back and hash-checked.
+Evidence, prompts and per-asset static envelope checks are in ignored
+`artifacts/arena-entry-concepts-r2/`. The character evidence record matches
+the checklist identity and has no measured reach or clearance limits.
+New-rig motion, pose sweeps and ragdoll remain unverified. No waivers were
+recorded. Owner concept review remains; no game or Loom data was changed.
+
+### New mage concept sheets — 2026-12-03
+
+Published `default-female-noodle-mage-concept-r2-v2` and
+`default-male-noodle-mage-concept-r2-v2`, each linked to its selected v1
+sketch. Both are new built-in imagegen sheets guided by the owner-designated
+Sigil Riposte frame: rounded soft-shaded volumes, fuller limbs and hands,
+flowing hair/cape/sash, distinct female locks/short shorts and male short
+pointed hair/longer shorts. Each sheet includes front, side, back,
+three-quarter, neutral A-pose and body/secondary-chain rig overlay panels.
+
+Visually inspected both sheets. Verified source manifest hashes before work,
+then read back both publications and all six owned file hashes. Asset specs,
+checklist lineage, source revisions, feedback and approvals were preserved.
+Library version is 3; both successors remain unapproved sketches. Exact
+3D fit, numeric reach, motion and ragdoll are unverified. Sheets, prompts and
+review notes are in ignored `artifacts/mage-concepts-r2-v2/`. No 3D or game
+work was performed.
+
+## Female noodle mage 3D prototype — 2026-12-03
+
+Published unapproved `default-female-noodle-mage-study-r2-v1` in the
+`sigil_riposte_3d` library, parent exact approved sketch
+`default-female-noodle-mage-concept-r2-v2`. Verified the current explicit
+approval before work and publication. Opened and hash-checked the v2 sheet
+and all v1 parent references. Sources and evidence are in ignored
+`artifacts/female-mage-study-r2/`. No application implementation changed.
+
+Three scripted editable Blender checkpoints, a connected organic body,
+generic 55-joint skin with hair/cape/sash chains and seven deformation/hand
+clips. Export: 18,428 triangles, 9,264 vertices, six materials/draw calls.
+Reopened source; reimported/rendered GLB; original-byte Khronos validation
+zero errors/warnings; Chrome/three.js zero non-finite nodes. Measured pinned
+dimensions/pivot, 209 individual joint samples, 24 Hz clips, reach and
+proposed clearance. Phone evidence at 1 px/pt: near 144 pt, far 67 pt, plus
+a 69 pt sample. Ragdoll capsules/limits remain unverified design intent.
+
+Independent read-only review confirmed repairs to disconnected skin, hand
+curl and tunic/shorts layering. Deep knee folds at 120 degrees, simplified
+hair/cape and constrained side depth remain study limits. Close-up hand
+folds are angular. Three open findings preserve those gaps on the candidate.
+All 28 owned attachments were read back/hash-checked; library version 8.
+Previous revisions, owner approvals/feedback, specs and other assets were
+preserved. Owner acceptance remains; no game or Scene Loom changes.
+
+## Female noodle mage concept-fit correction — 2026-12-03
+
+Published unaccepted `default-female-noodle-mage-study-r2-v2`, parent exact
+`default-female-noodle-mage-study-r2-v1`. Before-edit cardinal overlays and
+landmark differences recorded, then three editable checkpoints. Broader
+head/hair, lower larger eyes, chunky limbs, soft mittens, fitted cape, wider
+shorts/rounded boots, two flowing sash tails and the sheet's pastel palette.
+Evidence and scripts: ignored `artifacts/female-mage-study-r2-v2/`.
+
+Approximate fixed-height silhouette overlap: front 69.5 → 77.5%, side
+50.0 → 52.9%, back 71.5 → 83.3%. Side remains low because of pinned depth,
+source pose/camera differences and simplified hair; no visual pass claimed.
+All 55 joint names/parents/rest matrices and seven sampled clip transforms
+remain exactly unchanged. Export: 14,920 triangles, 7,510 vertices, six
+materials/draw calls; validator zero errors/warnings; zero non-finite nodes.
+Reopened/reimported source/export; final-only joint sweeps and clip sampling,
+normalized four-influence weights, one skin component, lower-body territory
+audit, joint-plane sections and reach/envelope checks recorded.
+
+Independent review identified and guided fixes for cast skin shards, cape
+intersections, scalp edge, thumb and joint fit. Reviewer hit usage limit
+after flagging heels, so the final heel-only repair was reviewed locally.
+431 sampled skin vertices stay inside boots in rest/cast/step/knee120 poses.
+Deep knee folds, side fidelity and final independent review remain gaps.
+All 25 owned attachments were hash-checked; version 9 preserves previous
+revisions, approvals, decisions, feedback and other assets. Actual Foundry
+viewer fetched exact GLB `fe97c6b06401cd8b3bf5a9e344b760adda02dbc5e9d8e863717a037bcc212654`,
+rendered and changed pose during cast playback with no viewer/page errors.
+No owner acceptance or game/Scene Loom changes. Stopped after viewer check.
+
+## Female noodle mage flowing-hair correction — 2026-12-03
+
+Published `default-female-noodle-mage-study-r2-v3` as an unaccepted study child of exact r2-v2, selected asset only. Captured unchanged parent baseline overlays and landmark differences first, then saved three scripted Blender checkpoints. Corrected the prior opposite-facing side camera; unchanged parent side IoU is54.1%, not52.9%. Final manual-trace fixed-scale overlap79.3%front/71.0%side/81.2%back falls short of requested85%; recorded explicit fidelity finding and remaining pose/body-depth/hair-contour differences. No visual acceptance claimed.
+
+Closed continuous scalp exposes forehead and removes striped cheek layer; layered hair and wide two-tail sash flow rearward. Owner-authorized accessory depth allowance recorded as asset decision. Thicker tapered limbs, rounder face/gold eyes, short flared tunic, rounded cape/mitten/boot shapes; hidden shorts waistband and smooth weights eliminate step-side notch/skin strip; hidden heel skin clearance repaired. Final14,934triangles/7,497vertices/6materials and drawcalls, one skinned mesh and55generic joints. All rest matrices and seven clips sampled24Hz match parent exactly. Final GLB body bounds fit pinned reference box within100µm; accessory-inclusive depth0.537m, crown≈0.76mm above1.750m numeric reference in default skin state (body remains inside). Root/pivot unchanged; seven sampled clips fit footwork envelope. Final-only26joint-axis sweeps/209samples; step hem checked all25frames front/diagonal, other clips start/mid/end. All final eight views, matched source/model, textured/neutral closeups, sweeps and exact69/144pt comparison regenerated from final GLB. Reopened source, reimported export; Khronos0errors/0warnings and three.js0nonfinite nodes.
+
+Independent read-only reviewer assessed exact final GLB `0e33ad99420dc5bbe23043dcaf0e1ddf52af726c9442fa3c3a35df4d663ec2b5`, verified all four r2v2 findings materially resolved and no new blocking regression. Remaining deep120degree knee crease, simplified hair/cape and silhouette target gap remain explicit. All29owned attachments hash-verified; all prior revisions/owner approvals/source files preserved. Actual Foundry viewer fetched exact published GLB hash, rendered candidate and forward_cast playback, zero alerts/page errors. Then CLI marked only hair-hood01/hair-flow02/boot-edge03/hip-notch04 resolved. Final project version12; accepted pointer stays approved concept v2, no study acceptance. No other assets/game/Scene Loom edits. Stopped after requested viewer/resolution handoff. Evidence/scripts under `artifacts/female-mage-study-r2-v3`.
+
+## Clearing ground revision-3 prototype — 2026-12-03
+
+Published unaccepted `clearing-ground-study-r3-v1`, parent exact accepted
+`clearing-ground-concept-r3-v1`, in the `sigil_riposte_3d` library at version18.
+Inherited exact concept request `concept-7de05548ec7b6c015532acd826f0c351ac869acf4ecbcbf323b5ffec91ae1f1e`
+and checklist3 digest `sha256:0b8562b8e166737882ef3ff633ed8286e124c5ad319a52b970c601a6bf47e101`.
+Only clearing-ground was authored; forest-clump revisions, owner approvals,
+previous sources and feedback remain unchanged. No application implementation,
+Scene Loom or game data changes. Artifacts: ignored `artifacts/clearing-ground-study-r3-v1/`.
+
+Closed256-segment circular disk, Ø20m,0.1m thick, topY=0/bottomY=-0.1,
+identity root matching centered-box local pivot[0,0.05,0]. Flat unobstructed
+floor with packed original1024px olive-earth colour texture and two rough
+PBR material primitives;1024triangles,2drawcalls. Blue-hour lighting is review
+context in Blender/renders, excluded from the GLB. Three editable checkpoints
+and matched clay evidence; shape stays fixed and details are material only.
+Same-camera concept comparison uses an explicitly estimated oblique camera
+plus orthographic top/edge views; exact original camera is unavailable.
+
+Reopened source and re-exported byte-identical GLB; rendered exact reimported
+export. Bounds20x0.10000000149x20m, topY=0, welded manifold0bad edges,
+max polygon radial inset0.753mm. Khronos0errors/0warnings, one harmless unused
+edge-UV informational note. Chrome/WebGL loaded embedded texture/orbit views,
+zero nonfinite vertices/page errors. Independent read-only final-byte review
+found no blocking defect after correcting initial cloudy palette and mismatched
+comparison framing. Residual softer mottling, estimated camera, missing exact
+character measurement evidence, game collision/import, target-device performance
+and in-game lighting remain unverified/owner judgments; two open findings on
+this revision preserve those limits. No behavior/reach/contact/pose-clearance
+or waiver data in this request; no motion authored.
+
+Final GLB SHA-256 `f34b2d52abeb46959cea33db30080086224dc261df3ad86a25f00005e88b7b53`;
+Blender source `55ee384ca4dda2abe84f0c4abd35cf558109a43cff7d613e8cb253f1f849b653`.
+All23owned attachments downloaded/hash-verified. Actual Foundry viewer fetched
+and rendered this exact GLB with zero page errors/alerts. Owner acceptance
+remains on the concept; prototype awaits owner review before further work.
+
+Actual viewer screenshot inspection also exposed Foundry's built-in10m grid
+atY=0 coplanar with the required ground surface, causing a central preview
+artifact. Grid is created by `client/Viewer.tsx`, absent from GLB and clean
+Blender/isolated Chrome renders. Recorded open finding
+`ground-r3-v1-viewer-grid-overlap` at project version19; no viewer code or
+asset transform was changed to conceal it. Use attached comparison renders
+for unobstructed surface review. This is a preview limitation, not an
+additional exported mesh. Owner review remains pending.
+
+## Forest clump revision-3 prototype — 2026-12-03
+
+Published unaccepted `forest-clump-study-r3-v1`, parent exact accepted
+`forest-clump-concept-r3-v1`, at library version 21. Inherited request
+`concept-74b82ecac84b74a3fc61779f3461277baec35b2816dddc68c6bf0245cb058079`
+and checklist 3 digest
+`sha256:0b8562b8e166737882ef3ff633ed8286e124c5ad319a52b970c601a6bf47e101`.
+Clearing-ground asset, specs, revisions and accepted pointer were verified
+unchanged. All owner approvals, earlier sources and feedback preserved. No
+application implementation, Scene Loom or game data changes. Artifacts under
+ignored `artifacts/forest-clump-study-r3-v1/`.
+
+Three staggered trees, tapered branches and chunky faceted olive crowns.
+Exact 3 × 6 × 3 m bounds, roots Y=0, top Y=6; identity root corresponding to
+centered-placeholder pivot [0,-3,0]. All three footings planar. 23 editable
+source parts, temporary copies joined for GLB only. 1,320 triangles, 3,420
+exported vertices, one opaque vertex-colour material/primitive/draw call,
+backface culling and no textures. Four uninstanced copies cost 5,280 triangles
+and four draw calls for these assets alone; actual phone performance remains
+unmeasured. Overlapping closed canopy lobes and branch insertions intentional,
+not a watertight union. No audience, ground, characters, props or motion.
+
+Reopened Blender source re-exports byte-identical GLB. Source/export bounds
+match; welded-edge checks pass. Every complete projected triangle checked at
+all four approved zero-rotation cardinal placements at 13.5 m: minimum radius
+12.0002719134 m, all inside the 30 × 8 × 30 m envelope. This static margin is
+nearly zero; future wind/deformation or transform changes need fresh checks.
+All 11 terminal wood-cap vertex sets enter same-tree convex foliage volumes.
+Khronos zero errors/warnings/informational issues; Chrome/WebGL confirms one
+draw call, vertex colours, backface culling, zero nonfinite vertices/errors.
+
+Exact accepted concept and parent sources downloaded/hash-verified. Three
+editable checkpoints and clay comparison, same-metre-scale estimated cardinal
+and diagonal concept comparisons, eight model views, blue-hour and annotated
+four-placement evidence attached. Source side illustration does not fill its
+declared width; rear/depth and cameras inferred. Independent read-only review
+guided fixes to a bare rear twig, clipped diagnostic framing, backface culling
+and misleading temporary export metadata; final-byte review found no blocker.
+Open findings preserve rounder/regular crown interpretation, uncalibrated
+cameras, near-zero static boundary margin and unverified wind/game/collision/
+LOD/phone performance and game lighting. Placeholder reference height only;
+no exact character measurement pin or behavior/clearance contracts/waivers.
+
+Final GLB SHA-256
+`081a4cc8ce2ca4345b9950c8344b19881a1ac3de3b17b379b0f6ab9496ce10c2`;
+Blender source
+`ebd9cbe9c0b727098503e8b8b3a3d99da78af69e6047e6bb37e1549462308424`.
+All 25 owned attachments downloaded/hash-verified. Actual Foundry viewer
+fetched and rendered the exact published GLB, no page errors/alerts. Prototype
+remains unaccepted for owner review; no clearing-ground or other-asset work.
+
+## Arena entry checklist 4 concept intake — 2026-12-03
+
+Verified Rehearsal outside the sandbox: HTTP 200, checklist revision 4,
+content digest `sha256:b5bd962bb137036bf9cb9c86ae7a250b96d5b5db5d373daad3879a2731930887`,
+spec digest `sha256:859321778b73fb78ff3be98647a0c9fb5770e8341a698c713093d84fed5aa734`.
+Exact asset, space and placement items match checklist 3; only envelope source
+metadata/approval/digest differ. Layout/camera changes are owner context, not
+full-scene camera data in this asset-only snapshot. Imported as the sole
+`checklist.import` operation, omitting `sceneLoom`, at expected version 22;
+result version 23.
+
+Published unaccepted `clearing-ground-concept-r4-v1` and
+`forest-clump-concept-r4-v1`, parented to their respective r3 concepts, using
+unchanged downloaded/hash-verified artwork. Current version 24. Derived r4
+requests are `concept-8c9bbc5b50cad411fd4b827c1b45254ffa3b5d088d1e50e146c3da81819c54b8`
+and `concept-a86f42d87521c2acea5fc763c9444d218353a44133c3b26bcf66c9c3cec4c30b`.
+Verified exact r4 lineage, image hashes and all four owned attachments by
+readback. Dimensions, local pivots, selected transforms, envelope radius and
+placeholder height rechecked; no behavior contracts, exact character evidence
+pin or waivers in this snapshot. No new motion or camera/occlusion claims.
+Previous asset specs, prototypes, approvals, feedback and decisions preserved.
+
+NEXT STEP IS CONDITIONAL: owner must accept BOTH new r4 concepts in Foundry
+before either r4 prototype is published. User already authorized the later
+republication after this condition, with no rebuilding. Reread current version
+and exact concept-stage acceptance before publication. Use
+`clearing-ground-study-r4-v1` / `forest-clump-study-r4-v1`, parented to the new
+r4 concepts; omit explicit `conceptRequestId` on the study operations so the
+service inherits their r4 lineage. Publish as unaccepted; do not carry or
+transfer old approval. Existing r3 study acceptance is independent of a later
+concept accepted pointer; verify stage-specific approval/history, not just
+the single asset pointer, when identifying accepted original r3 sources.
+
+Accepted r3 GLB and main Blender source downloaded directly from Foundry and
+hash-verified against exact original pins, with bytes staged under ignored
+`artifacts/arena-entry-intake-r4/source/`. Reuse manifest and reports are in
+`artifacts/arena-entry-intake-r4/`. Ground GLB
+`f34b2d52abeb46959cea33db30080086224dc261df3ad86a25f00005e88b7b53`,
+main .blend `55ee384ca4dda2abe84f0c4abd35cf558109a43cff7d613e8cb253f1f849b653`;
+forest GLB `081a4cc8ce2ca4345b9950c8344b19881a1ac3de3b17b379b0f6ab9496ce10c2`,
+main .blend `ebd9cbe9c0b727098503e8b8b3a3d99da78af69e6047e6bb37e1549462308424`.
+Reverify staged bytes against accepted r3 manifests before the conditional
+publication. Do not rebuild or edit embedded r3 binary provenance: r4 lineage
+belongs to the new Foundry revision wrapper. Preserve existing findings and
+make clear prior validation is reused, not fresh game/camera certification.
+No r4 prototypes have been published at this checkpoint.
+
+## Identical revision-4 prototype republication — 2026-12-03
+
+Owner accepted both r4 concepts; verified live Foundry state at version 26:
+current sketch-stage approvals name `clearing-ground-concept-r4-v1` and
+`forest-clump-concept-r4-v1`, with r3 studies still the current approved study
+revisions. Reverified HTTP 200 revision-4 Rehearsal snapshot and required spec
+digest. Original accepted-r3 owned GLB/main Blender bytes freshly downloaded
+and compared with staged files: all four SHA-256 hashes match the exact pins
+recorded above. No Blender execution, rebuilding, binary edits or new renders.
+
+Published `clearing-ground-study-r4-v1` and `forest-clump-study-r4-v1` as
+UNACCEPTED prototypes, each parented to its accepted r4 concept. Requests and
+checklist 4 lineage inherited from the parent by omitting explicit study
+`conceptRequestId`; embedded r3 metadata stays byte-identical source provenance.
+Result version 27. Each revision contains the unchanged GLB and main editable
+Blender file plus an r4 reuse report. Original findings and reused validation
+limits are preserved in the reports and new review findings; no fresh game,
+layout/camera, collision, motion or phone validation is claimed.
+
+Readback verified exact parent/request/checklist linkage, decoded status and
+unaccepted state; all six new owned attachments downloaded/hash-verified.
+Both model/source pairs equal the original accepted-r3 hashes. All older
+revisions, feedback, decisions, asset specs and owner acceptance records are
+unchanged. Evidence and mutation input remain in ignored
+`artifacts/arena-entry-intake-r4/`. Both new prototypes await owner review;
+no acceptance transferred automatically.

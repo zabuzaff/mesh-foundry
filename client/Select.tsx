@@ -1,4 +1,5 @@
 import * as Select from "@radix-ui/react-select";
+import type { Ref } from "react";
 export type StudioOption = {
   value: string;
   label: string;
@@ -14,6 +15,7 @@ export function StudioSelect({
   disabled = false,
   placeholder = "Choose",
   variant = "quiet",
+  triggerRef,
 }: {
   label: string;
   value: string;
@@ -22,6 +24,7 @@ export function StudioSelect({
   disabled?: boolean;
   placeholder?: string;
   variant?: "quiet" | "project";
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <Select.Root
@@ -29,7 +32,11 @@ export function StudioSelect({
       onValueChange={(v) => onChange(v === empty ? "" : v.slice(6))}
       disabled={disabled}
     >
-      <Select.Trigger className={"studio-select " + variant} aria-label={label}>
+      <Select.Trigger
+        ref={triggerRef}
+        className={"studio-select " + variant}
+        aria-label={label}
+      >
         <Select.Value placeholder={placeholder} />
         <Select.Icon className="select-chevron">
           <svg

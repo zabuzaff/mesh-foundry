@@ -298,7 +298,11 @@ export class References {
       );
     return { checkout, dataRoot };
   }
-  async cli(target: { checkout: string; dataRoot: string }, args: string[]) {
+  async cli(
+    target: { checkout: string; dataRoot: string },
+    args: string[],
+    timeout?: number,
+  ) {
     const trusted = this.connection();
     if (
       target.checkout !== trusted.checkout ||
@@ -319,6 +323,7 @@ export class References {
         ],
         {
           cwd: target.checkout,
+          timeout,
           env: { ...process.env, SCENE_LOOM_DATA_DIR: target.dataRoot },
         },
       ),
@@ -452,25 +457,42 @@ export class References {
       let dir: string | undefined;
       try {
         delete h.error;
-        await this.destination(h.target);
+        const { p: destination } = await this.destination(h.target);
         dir = await this.store.jobDirectory(pid, "handoff");
         h.status = "importing";
         await save();
         for (const v of h.views) {
           const out = rs.outputs.find((o) => o.view === v)!;
           const bytes = await this.bytes(out.hash);
-          if (h.imported[v]) continue;
+          const previousId = h.imported[v];
+          if (
+            previousId &&
+            destination.assets?.[previousId]?.kind === "project-image"
+          )
+            continue;
           const path = join(dir, v + ".png");
           await writeFile(path, bytes, { mode: 0o600 });
           const input = join(dir, "import.json");
-          await writeFile(input, JSON.stringify({ path }), { mode: 0o600 });
+          await writeFile(
+            input,
+            JSON.stringify({ path, kind: "project-image" }),
+            { mode: 0o600 },
+          );
           const imported = await this.cli(h.target, [
             "asset",
             "import",
             h.target.projectId,
             input,
           ]);
-          h.imported[v] = id.parse(imported.id);
+          const importedId = id.parse(imported.id);
+          if (
+            imported.kind !== "project-image" ||
+            (previousId && previousId !== importedId)
+          )
+            throw Error(
+              "Scene Loom returned an unexpected reference image identity or kind",
+            );
+          h.imported[v] = importedId;
           await save();
         }
         const selected = h.views.map((v) => h.imported[v]);

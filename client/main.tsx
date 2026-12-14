@@ -1,11 +1,17 @@
 import { ActionMenu } from "./ActionMenu";
-import { approvedRevision, isApproved, nextStage } from "../shared/progression";
+import {
+  isApproved,
+  nextStage,
+  notLive,
+  type DevelopmentModeStatus,
+} from "../shared/progression";
 import {
   acceptedAssetHandoff,
   candidateReviewPrompt,
   correctionAction,
+  gameBakePrompt,
   revisionAction,
-  detailedConceptAction,
+  standardConceptPrompt,
   workPrompt,
 } from "./prompts";
 import { ReferencePanel } from "./References";
@@ -14,7 +20,14 @@ import React, { useEffect, useRef, useState, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { motion, AnimatePresence, MotionConfig } from "motion/react";
 import { Disclosure, Selection, Transport, ease } from "./MotionUI";
-import type { Project } from "../shared/schema";
+import {
+  currentChecklist,
+  matchingAssetSpec,
+} from "../shared/checklist-identity";
+import type { OwnerReviewAction, Project } from "../shared/schema";
+import { Compositions } from "./Compositions";
+import { ConceptRequests } from "./ConceptRequests";
+import { SharedRevisions } from "./SharedRevisions";
 import type { CameraState, Pin } from "./Viewer";
 import "./fonts.css";
 import "./style.css";
@@ -46,7 +59,10 @@ function App() {
     [assetId, setAssetId] = useState(""),
     [revisionId, setRevisionId] = useState(""),
     [compare, setCompare] = useState(""),
-    [mode, setMode] = useState<"assets" | "animation">("assets"),
+    [mode, setMode] = useState<"assets" | "animation" | "compositions">(
+      "assets",
+    ),
+    [compositionId, setCompositionId] = useState(""),
     [stage, setStage] = useState("all"),
     [clip, setClip] = useState("neutral"),
     [playing, setPlaying] = useState(false),
@@ -126,6 +142,7 @@ function App() {
     localStorage.setItem("mf-project", projectId);
     setP(null);
     setAssetId("");
+    setCompositionId("");
     setRevisionId("");
     setCompare("");
     camera.current = null;
@@ -149,6 +166,42 @@ function App() {
     if (p && !p.assets.some((a) => a.id === assetId))
       setAssetId(p.assets[0]?.id ?? "");
   }, [p, assetId]);
+  const scopeAsset = mode === "compositions" ? "" : assetId;
+  const scopeKey = JSON.stringify([projectId, p?.version, scopeAsset]);
+  const [modeRead, setModeRead] = useState<{
+    key: string;
+    status: DevelopmentModeStatus;
+  }>();
+  const developmentMode =
+    modeRead?.key === scopeKey ? modeRead.status : notLive;
+  useEffect(() => {
+    if (p?.id !== projectId || !p.sceneLoomProjectId) return;
+    let active = true;
+    let pending = false;
+    async function refresh() {
+      if (pending) return;
+      pending = true;
+      try {
+        const status: DevelopmentModeStatus = await get(
+          "/api/projects/" +
+            encodeURIComponent(projectId) +
+            "/development-mode" +
+            (scopeAsset ? "?assetId=" + encodeURIComponent(scopeAsset) : ""),
+        );
+        if (active) setModeRead({ key: scopeKey, status });
+      } catch {
+        if (active) setModeRead({ key: scopeKey, status: notLive });
+      } finally {
+        pending = false;
+      }
+    }
+    void refresh();
+    const timer = setInterval(refresh, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [p?.id, p?.version, projectId, scopeKey, scopeAsset]);
   const asset = p?.assets.find((a) => a.id === assetId),
     revisions = p?.revisions.filter((r) => r.assetId === assetId) ?? [],
     revision =
@@ -167,8 +220,23 @@ function App() {
   const imageIndex =
     view?.key === viewKey && conceptImages[view.index] ? view.index : 0;
   const shownImage = conceptImages[imageIndex];
-  const conceptId = p && approvedRevision(p, assetId, "sketch");
-  const concept = revisions.find((r) => r.id === conceptId);
+  const currentRequests =
+    p?.conceptRequests?.filter((request) =>
+      currentChecklist(request.sourceChecklist, p.checklistImports ?? []),
+    ) ?? [];
+  const assetRequests = currentRequests.filter(
+    (request) => request.assetId === assetId,
+  );
+  const revisionRequest = assetRequests.find(
+    ({ id }) => id === revision?.conceptRequestId,
+  );
+  const staleChecklistRevision =
+    !!revision?.sourceChecklist && !revisionRequest;
+  const canBuildRevision = revision?.sourceChecklist
+    ? !!revisionRequest &&
+      asset?.spec?.version === 2 &&
+      matchingAssetSpec(asset.spec, revisionRequest.spec)
+    : !assetRequests.length;
   const canAdvance = revision && nextStage(revision.stage);
   useEffect(() => {
     setCompare("");
@@ -236,7 +304,7 @@ function App() {
       setError("Clipboard unavailable. Allow clipboard access and retry.");
     }
   }
-  async function review(action: unknown) {
+  async function review(action: OwnerReviewAction) {
     if (!p || busy) return;
     const submitted = liveDraft.current;
     setBusy(true);
@@ -270,6 +338,7 @@ function App() {
         );
         const current = liveDraft.current;
         if (
+          action.type === "feedback" &&
           current.revisionId === submitted.revisionId &&
           current.note === submitted.note &&
           current.pendingPin === submitted.pendingPin
@@ -302,20 +371,33 @@ function App() {
           : "Copy revision prompt",
       run: () => copy(revisionAction(p, revision)),
     };
-    if (canAdvance && approved)
+    if (
+      canAdvance &&
+      (approved || developmentMode.effectiveMode === "development") &&
+      canBuildRevision
+    )
       actions.push({
         label:
           revision.stage === "sketch"
             ? "Copy 3D prototype prompt"
             : "Copy developed model prompt",
-        run: () => copy(revisionAction(p, revision, true)),
+        run: () =>
+          copy(
+            revisionAction(
+              p,
+              revision,
+              true,
+              undefined,
+              developmentMode.effectiveMode,
+            ),
+          ),
       });
-    if (revision.stage === "sketch" || mode === "animation")
-      actions.push(revise);
-    else {
+    if (revision.stage === "sketch" || mode === "animation") {
+      if (canBuildRevision) actions.push(revise);
+    } else {
       const kind =
         revision.stage === "study" ? "3D prototype" : "developed model";
-      if (feedback.some((f) => !f.resolved))
+      if (canBuildRevision && feedback.some((f) => !f.resolved))
         actions.push({
           label: `Copy ${kind} correction prompt`,
           run: () => copy(correctionAction(p, revision)),
@@ -326,15 +408,14 @@ function App() {
           run: () =>
             copyText(candidateReviewPrompt(repo, dataRoot!, p, revision)),
         });
-      actions.push(revise);
+      if (canBuildRevision) actions.push(revise);
     }
-    if (concept && revision.id === concept.id)
-      actions.push({
-        label: "Copy detailed 2D concept prompt",
-        run: () => copy(detailedConceptAction(p, concept)),
-      });
   }
   const handoff = p && dataRoot && acceptedAssetHandoff(repo, dataRoot, p);
+  const compositionProject = p?.id === projectId ? p : undefined;
+  const compositions = compositionProject?.compositions ?? [];
+  const composition =
+    compositions.find(({ id }) => id === compositionId) ?? compositions[0];
   return (
     <MotionConfig reducedMotion="user" transition={{ duration: 0.32, ease }}>
       <div className="studio">
@@ -367,28 +448,21 @@ function App() {
           <ActionMenu
             label="Project actions"
             actions={[
-              {
-                label: "Copy new concept prompt",
-                disabled:
-                  !dataRoot || Boolean(projectId && p?.id !== projectId),
-                run: () =>
-                  copyText(
-                    workPrompt(
-                      repo,
-                      dataRoot!,
-                      p,
-                      undefined,
-                      undefined,
-                      p
-                        ? "Create a separate asset in this project. Read the project brief and decisions, choose a useful concept if no direction is supplied, and publish only 2D Concept candidates. Preserve existing assets."
-                        : "Create a project and publish its first 2D Concept candidate. Use any supplied direction; otherwise propose a project brief before publishing.",
-                    ),
-                  ),
-              },
+              ...(!currentRequests.length
+                ? [
+                    {
+                      label: "Copy concept prompt",
+                      disabled:
+                        !dataRoot || Boolean(projectId && p?.id !== projectId),
+                      run: () =>
+                        copyText(standardConceptPrompt(repo, dataRoot!, p)),
+                    },
+                  ]
+                : []),
               ...(handoff && p?.id === projectId
                 ? [
                     {
-                      label: "Copy Scene Loom sync handoff",
+                      label: "Copy accepted asset handoff",
                       run: () =>
                         copyText(
                           handoff,
@@ -407,10 +481,20 @@ function App() {
           </div>
         )}
         <div className="workspace">
-          <nav className="sidebar" aria-label="Asset navigation">
+          <nav className="sidebar" aria-label="Studio navigation">
+            {p?.id === projectId && (
+              <p className="development-status" role="status">
+                {developmentMode.live
+                  ? developmentMode.effectiveMode === "strict"
+                    ? "Strict mode"
+                    : "Development mode"
+                  : "Not live · strict mode"}
+              </p>
+            )}
             <div className="nav-tabs">
               <button
                 className={mode === "assets" ? "active" : ""}
+                aria-pressed={mode === "assets"}
                 onClick={() => setMode("assets")}
               >
                 {mode === "assets" && <Selection id="workspace-mode" />}
@@ -418,6 +502,7 @@ function App() {
               </button>
               <button
                 className={mode === "animation" ? "active" : ""}
+                aria-pressed={mode === "animation"}
                 onClick={() => {
                   setMode("animation");
                   setStage("all");
@@ -426,48 +511,77 @@ function App() {
                 {mode === "animation" && <Selection id="workspace-mode" />}
                 <span>Animation</span>
               </button>
+              <button
+                className={mode === "compositions" ? "active" : ""}
+                aria-pressed={mode === "compositions"}
+                onClick={() => {
+                  setMode("compositions");
+                  setPlaying(false);
+                }}
+              >
+                {mode === "compositions" && <Selection id="workspace-mode" />}
+                <span>Compositions</span>
+              </button>
             </div>
-            {p?.categories.map((category) => (
-              <section key={category.id}>
-                <h2>{category.name}</h2>
-                {p.assets
-                  .filter((a) => a.categoryId === category.id)
-                  .map((a) => (
-                    <button
-                      className={
-                        "asset-item " + (a.id === assetId ? "selected" : "")
-                      }
-                      key={a.id}
-                      onClick={() => {
-                        if (a.id === assetId) return;
-                        setAssetId(a.id);
-                        setRevisionId("[missing]");
-                      }}
-                    >
-                      <svg
-                        className="asset-symbol"
-                        width="24"
-                        height="24"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.3"
-                        aria-hidden="true"
+            {mode === "compositions"
+              ? compositions.length > 0 && (
+                  <section aria-label="Project compositions">
+                    {compositions.map((entry) => (
+                      <button
+                        className={
+                          "asset-item " +
+                          (entry.id === composition?.id ? "selected" : "")
+                        }
+                        aria-pressed={entry.id === composition?.id}
+                        key={entry.id}
+                        onClick={() => setCompositionId(entry.id)}
                       >
-                        <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z M4 7.5l8 4.5 8-4.5M12 12v9" />
-                      </svg>
-                      <span>
-                        {a.name}
-                        <small>
-                          {p.accepted[a.id]
-                            ? "Accepted revision"
-                            : "In development"}
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-              </section>
-            ))}
+                        <span>{entry.name}</span>
+                      </button>
+                    ))}
+                  </section>
+                )
+              : p?.categories.map((category) => (
+                  <section key={category.id}>
+                    <h2>{category.name}</h2>
+                    {p.assets
+                      .filter((a) => a.categoryId === category.id)
+                      .map((a) => (
+                        <button
+                          className={
+                            "asset-item " + (a.id === assetId ? "selected" : "")
+                          }
+                          key={a.id}
+                          onClick={() => {
+                            if (a.id === assetId) return;
+                            setAssetId(a.id);
+                            setRevisionId("[missing]");
+                          }}
+                        >
+                          <svg
+                            className="asset-symbol"
+                            width="24"
+                            height="24"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.3"
+                            aria-hidden="true"
+                          >
+                            <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z M4 7.5l8 4.5 8-4.5M12 12v9" />
+                          </svg>
+                          <span>
+                            {a.name}
+                            <small>
+                              {p.accepted[a.id]
+                                ? "Accepted revision"
+                                : "In development"}
+                            </small>
+                          </span>
+                        </button>
+                      ))}
+                  </section>
+                ))}
             <div className="sidebar-bottom">
               {projects.some((x) => x.status === "unreadable") && (
                 <p>Some projects need recovery. Use the CLI backup commands.</p>
@@ -475,595 +589,679 @@ function App() {
               <small>Made locally. Reviewed by you.</small>
             </div>
           </nav>
-          <main>
-            {!asset ? (
-              <div className="empty">
-                <img src="/mark.svg" alt="" />
-                <h1>Your next idea starts here.</h1>
-                <p>
-                  Discuss it with Codex. Your sketches, models and animation
-                  takes will arrive in this worktable.
-                </p>
-                <button
-                  onClick={() =>
-                    copy(
-                      "Create a project and its first asset with 2D Concept candidates only (stage sketch). Wait for creator approval before advancing to 3D.",
-                    )
-                  }
-                >
-                  Copy a starting prompt
-                </button>
-              </div>
-            ) : (
-              <>
-                <motion.div className="asset-heading" layout="position">
-                  <div>
-                    <h1>
-                      {asset.name}
-                      {mode === "animation" ? " motion" : ""}
-                    </h1>
-                    <p>{asset.purpose || "Explore, refine, make it yours."}</p>
-                  </div>
-                </motion.div>
-                {revision && (
-                  <div className="revision-actions">
-                    <div>
-                      <strong>{revision.id}</strong>
-                      <p>
-                        {stageName(revision.stage)} ·{" "}
-                        {p && isApproved(p, revision)
-                          ? "Accepted"
-                          : "Candidate"}
-                      </p>
-                    </div>
-                    {mode === "assets" && stage === "all" ? (
-                      <button
-                        className="revision-next"
-                        onClick={() => {
-                          setRevisionId(revision.id);
-                          setStage(revision.stage);
-                        }}
-                      >
-                        Open in {stageName(revision.stage)}
-                      </button>
-                    ) : (
-                      actions.length > 0 && (
-                        <div className="revision-action-controls">
-                          <button
-                            className="revision-next"
-                            disabled={busy || !dataRoot || actions[0].disabled}
-                            onClick={actions[0].run}
-                          >
-                            {actions[0].label}
-                          </button>
-                          {actions.length > 1 && (
-                            <ActionMenu
-                              key={viewKey}
-                              label="More actions"
-                              actions={actions.slice(1).map((action) => ({
-                                ...action,
-                                disabled: busy || !dataRoot || action.disabled,
-                              }))}
-                            />
-                          )}
-                        </div>
+          {mode === "compositions" ? (
+            <Compositions
+              key={JSON.stringify([compositionProject?.id, composition?.id])}
+              project={compositionProject}
+              composition={composition}
+              busy={busy}
+              onPlace={review}
+              onCopyBake={
+                compositionProject && dataRoot
+                  ? (head) =>
+                      copyText(
+                        gameBakePrompt(
+                          repo,
+                          dataRoot,
+                          compositionProject,
+                          composition,
+                          head,
+                        ),
                       )
-                    )}
-                  </div>
-                )}
-                <AnimatePresence initial={false}>
-                  {mode === "animation" && (
-                    <motion.section
-                      className="clip-library"
-                      aria-label="Animation takes"
-                      initial={{
-                        height: 0,
-                        marginBottom: 0,
-                        opacity: 0,
-                      }}
-                      animate={{
-                        height: "auto",
-                        marginBottom: 24,
-                        opacity: 1,
-                      }}
-                      exit={{
-                        height: 0,
-                        marginBottom: 0,
-                        opacity: 0,
-                      }}
-                      style={{ overflow: "hidden" }}
+                  : undefined
+              }
+            />
+          ) : (
+            <>
+              <main>
+                {!asset ? (
+                  <div className="empty">
+                    <img src="/mark.svg" alt="" />
+                    <h1>Your next idea starts here.</h1>
+                    <p>
+                      Discuss it with Codex. Your sketches, models and animation
+                      takes will arrive in this worktable.
+                    </p>
+                    <button
+                      disabled={!dataRoot}
+                      onClick={() =>
+                        copyText(standardConceptPrompt(repo, dataRoot!, p))
+                      }
                     >
-                      <h2>Reusable clips</h2>
-                      <div>
-                        {revision?.clips.length ? (
-                          revision.clips.map((c) => (
-                            <button
-                              key={c.name}
-                              className={clip === c.name ? "active" : ""}
-                              onClick={() => {
-                                setClip(c.name);
-                                time.current = 0;
-                                setTimeLabel(0);
-                                setPlaying(false);
-                              }}
-                            >
-                              {clip === c.name && (
-                                <Selection id="selected-clip" />
-                              )}
-                              <strong>{c.name}</strong>
-                              <span>
-                                {c.duration.toFixed(2)}s · {revision.id}
-                              </span>
-                            </button>
-                          ))
-                        ) : (
-                          <p>
-                            No clips in this revision.{" "}
-                            <button
-                              onClick={() =>
-                                copy(
-                                  "Develop an animation take for this exact rig revision.",
-                                )
-                              }
-                            >
-                              Copy animation prompt
-                            </button>
-                          </p>
-                        )}
-                      </div>
-                    </motion.section>
-                  )}
-                </AnimatePresence>
-                <motion.div className="review-toolbar">
-                  <div className="stage-tabs">
-                    {["all", "sketch", "study", "model"].map((s) => (
-                      <button
-                        className={stage === s ? "active" : ""}
-                        key={s}
-                        onClick={() => {
-                          setStage(s);
-                          if (revision && (s === "all" || s === revision.stage))
-                            return;
-                          const r = revisions
-                            .filter((r) => s === "all" || r.stage === s)
-                            .at(-1);
-                          setRevisionId(r?.id ?? "[missing]");
-                        }}
-                      >
-                        {stage === s && <Selection id="asset-stage" />}
-                        {s === "all"
-                          ? "All work"
-                          : s === "sketch"
-                            ? "2D Concepts"
-                            : s === "study"
-                              ? "3D Prototypes"
-                              : "Developed Models"}
-                      </button>
-                    ))}
+                      Copy concept prompt
+                    </button>
                   </div>
-                  <label className="compare">
-                    Compare
-                    <StudioSelect
-                      label="Compare revision"
-                      value={compare}
-                      onChange={setCompare}
-                      options={[
-                        {
-                          value: "",
-                          label: "Off",
-                          description: "Focus on one revision",
-                        },
-                        ...revisions
-                          .filter(
-                            (r) =>
-                              r.id !== revision?.id && r.stage !== "sketch",
-                          )
-                          .map((r) => ({
-                            value: r.id,
-                            label: r.id,
-                            description: r.summary,
-                          })),
-                      ]}
-                    />
-                  </label>
-                </motion.div>
-                <p className="stage-help">
-                  {stage === "sketch"
-                    ? "2D Concepts explore appearance and design."
-                    : stage === "study"
-                      ? "3D Prototypes are real, rotatable meshes used to explore form and proportions."
-                      : stage === "model"
-                        ? "Developed Models are more developed assets; this label alone does not guarantee production readiness."
-                        : "2D Concepts explore appearance and design. 3D Prototypes are real, rotatable meshes for exploring form and proportions. Developed Models are more developed assets; the label alone does not guarantee production readiness."}{" "}
-                  Owner acceptance is separate from development stage.
-                </p>
-                {revision && (stage === "all" || revision.stage === stage) ? (
+                ) : (
                   <>
-                    <motion.div
-                      layout="position"
-                      className={"stages " + (other ? "comparing" : "")}
-                    >
-                      <motion.section
-                        className="review-stage"
-                        key={revision.id}
-                        initial={{
-                          opacity: 0.5,
-                          clipPath: "inset(0 2% 0 2% round 12px)",
-                        }}
-                        animate={{
-                          opacity: 1,
-                          clipPath: "inset(0 0% 0 0% round 12px)",
-                        }}
-                        transition={{ duration: 0.32, ease }}
-                      >
-                        <div className="stage-label">
-                          <span>
-                            {revision.id} ·{" "}
-                            {revision.stage === "sketch"
-                              ? "2D Concepts"
-                              : revision.stage === "study"
-                                ? "3D Prototypes"
-                                : "Developed Models"}
-                          </span>
-                          <span>
+                    <motion.div className="asset-heading" layout="position">
+                      <div>
+                        <h1>
+                          {asset.name}
+                          {mode === "animation" ? " motion" : ""}
+                        </h1>
+                        <p>
+                          {asset.purpose || "Explore, refine, make it yours."}
+                        </p>
+                      </div>
+                    </motion.div>
+                    {revision && (
+                      <div className="revision-actions">
+                        <div>
+                          <strong>{revision.id}</strong>
+                          <p>
+                            {stageName(revision.stage)} ·{" "}
                             {p && isApproved(p, revision)
                               ? "Accepted"
                               : "Candidate"}
-                            {revision.fixture ? " · Technical fixture" : ""}
-                          </span>
+                          </p>
                         </div>
-                        {revision.stage === "sketch" ? (
-                          <>
-                            <img
-                              className="sketch"
-                              src={`/api/projects/${p!.id}/revisions/${revision.id}/files/${shownImage?.id}`}
-                              alt={
-                                conceptImages.length > 1
-                                  ? shownImage?.name
-                                  : revision.summary
-                              }
-                            />
-                            {conceptImages.length > 1 && (
-                              <div className="concept-image-picker">
-                                <StudioSelect
-                                  label="Concept image"
-                                  value={String(imageIndex)}
-                                  options={conceptImages.map((f, index) => ({
-                                    value: String(index),
-                                    label: f.name,
-                                  }))}
-                                  onChange={(index) =>
-                                    setView({
-                                      key: viewKey,
-                                      index: Number(index),
-                                    })
-                                  }
-                                />
-                              </div>
-                            )}
-                          </>
-                        ) : (
-                          <Suspense
-                            fallback={
-                              <div className="loading">Loading model…</div>
-                            }
+                        {mode === "assets" && stage === "all" ? (
+                          <button
+                            className="revision-next"
+                            onClick={() => {
+                              setRevisionId(revision.id);
+                              setStage(revision.stage);
+                            }}
                           >
-                            <Viewer
-                              url={fileUrl(revision, "model")}
-                              clip={clip}
-                              time={time}
-                              playing={playing}
-                              annotate={annotate}
-                              onPin={pinSelected}
-                              focusPin={focusPin}
-                              camera={camera}
-                              neutral={neutral}
-                            />
-                          </Suspense>
+                            Open in {stageName(revision.stage)}
+                          </button>
+                        ) : (
+                          actions.length > 0 && (
+                            <div className="revision-action-controls">
+                              <button
+                                className="revision-next"
+                                disabled={
+                                  busy || !dataRoot || actions[0].disabled
+                                }
+                                onClick={actions[0].run}
+                              >
+                                {actions[0].label}
+                              </button>
+                              {actions.length > 1 && (
+                                <ActionMenu
+                                  key={viewKey}
+                                  label="More actions"
+                                  actions={actions.slice(1).map((action) => ({
+                                    ...action,
+                                    disabled:
+                                      busy || !dataRoot || action.disabled,
+                                  }))}
+                                />
+                              )}
+                            </div>
+                          )
                         )}
-                      </motion.section>
-                      <AnimatePresence initial={false}>
-                        {other && (
+                      </div>
+                    )}
+                    <AnimatePresence initial={false}>
+                      {mode === "animation" && (
+                        <motion.section
+                          className="clip-library"
+                          aria-label="Animation takes"
+                          initial={{
+                            height: 0,
+                            marginBottom: 0,
+                            opacity: 0,
+                          }}
+                          animate={{
+                            height: "auto",
+                            marginBottom: 24,
+                            opacity: 1,
+                          }}
+                          exit={{
+                            height: 0,
+                            marginBottom: 0,
+                            opacity: 0,
+                          }}
+                          style={{ overflow: "hidden" }}
+                        >
+                          <h2>Reusable clips</h2>
+                          <div>
+                            {revision?.clips.length ? (
+                              revision.clips.map((c) => (
+                                <button
+                                  key={c.name}
+                                  className={clip === c.name ? "active" : ""}
+                                  onClick={() => {
+                                    setClip(c.name);
+                                    time.current = 0;
+                                    setTimeLabel(0);
+                                    setPlaying(false);
+                                  }}
+                                >
+                                  {clip === c.name && (
+                                    <Selection id="selected-clip" />
+                                  )}
+                                  <strong>{c.name}</strong>
+                                  <span>
+                                    {c.duration.toFixed(2)}s · {revision.id}
+                                  </span>
+                                </button>
+                              ))
+                            ) : (
+                              <p>No clips in this revision.</p>
+                            )}
+                          </div>
+                        </motion.section>
+                      )}
+                    </AnimatePresence>
+                    <motion.div className="review-toolbar">
+                      <div className="stage-tabs">
+                        {["all", "sketch", "study", "model"].map((s) => (
+                          <button
+                            className={stage === s ? "active" : ""}
+                            key={s}
+                            onClick={() => {
+                              setStage(s);
+                              if (
+                                revision &&
+                                (s === "all" || s === revision.stage)
+                              )
+                                return;
+                              const r = revisions
+                                .filter((r) => s === "all" || r.stage === s)
+                                .at(-1);
+                              setRevisionId(r?.id ?? "[missing]");
+                            }}
+                          >
+                            {stage === s && <Selection id="asset-stage" />}
+                            {s === "all"
+                              ? "All work"
+                              : s === "sketch"
+                                ? "2D Concepts"
+                                : s === "study"
+                                  ? "3D Prototypes"
+                                  : "Developed Models"}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="compare">
+                        Compare
+                        <StudioSelect
+                          label="Compare revision"
+                          value={compare}
+                          onChange={setCompare}
+                          options={[
+                            {
+                              value: "",
+                              label: "Off",
+                              description: "Focus on one revision",
+                            },
+                            ...revisions
+                              .filter(
+                                (r) =>
+                                  r.id !== revision?.id && r.stage !== "sketch",
+                              )
+                              .map((r) => ({
+                                value: r.id,
+                                label: r.id,
+                                description: r.summary,
+                              })),
+                          ]}
+                        />
+                      </label>
+                    </motion.div>
+                    <p className="stage-help">
+                      {stage === "sketch"
+                        ? "2D Concepts explore appearance and design."
+                        : stage === "study"
+                          ? "3D Prototypes are real, rotatable meshes used to explore form and proportions."
+                          : stage === "model"
+                            ? "Developed Models are more developed assets; this label alone does not guarantee production readiness."
+                            : "2D Concepts explore appearance and design. 3D Prototypes are real, rotatable meshes for exploring form and proportions. Developed Models are more developed assets; the label alone does not guarantee production readiness."}{" "}
+                      Owner acceptance is separate from development stage.
+                    </p>
+                    {revision &&
+                    (stage === "all" || revision.stage === stage) ? (
+                      <>
+                        <motion.div
+                          layout="position"
+                          className={"stages " + (other ? "comparing" : "")}
+                        >
                           <motion.section
-                            className="review-stage comparison-stage"
-                            key="comparison"
-                            initial={{ opacity: 0, x: 24, flexGrow: 0 }}
-                            animate={{ opacity: 1, x: 0, flexGrow: 1 }}
-                            exit={{ opacity: 0, x: 24, flexGrow: 0 }}
-                            transition={{ duration: 0.28, ease }}
+                            className="review-stage"
+                            key={revision.id}
+                            initial={{
+                              opacity: 0.5,
+                              clipPath: "inset(0 2% 0 2% round 12px)",
+                            }}
+                            animate={{
+                              opacity: 1,
+                              clipPath: "inset(0 0% 0 0% round 12px)",
+                            }}
+                            transition={{ duration: 0.32, ease }}
                           >
                             <div className="stage-label">
-                              <span>{other.id} · comparison</span>
                               <span>
-                                {!clip ||
-                                other.clips.some((c) => c.name === clip)
-                                  ? "Camera & time linked"
-                                  : "Selected clip unavailable"}
+                                {revision.id} ·{" "}
+                                {revision.stage === "sketch"
+                                  ? "2D Concepts"
+                                  : revision.stage === "study"
+                                    ? "3D Prototypes"
+                                    : "Developed Models"}
+                              </span>
+                              <span>
+                                {p && isApproved(p, revision)
+                                  ? "Accepted"
+                                  : "Candidate"}
+                                {revision.fixture ? " · Technical fixture" : ""}
                               </span>
                             </div>
-                            <Suspense
-                              fallback={
-                                <div className="loading">
-                                  Loading comparison…
-                                </div>
-                              }
-                            >
-                              <Viewer
-                                url={fileUrl(other, "model")}
-                                clip={clip}
-                                time={time}
-                                playing={playing}
-                                annotate={false}
-                                onPin={() => {}}
-                                camera={camera}
-                                neutral={neutral}
-                              />
-                            </Suspense>
+                            {revision.stage === "sketch" ? (
+                              <>
+                                <img
+                                  className="sketch"
+                                  src={`/api/projects/${p!.id}/revisions/${revision.id}/files/${shownImage?.id}`}
+                                  alt={
+                                    conceptImages.length > 1
+                                      ? shownImage?.name
+                                      : revision.summary
+                                  }
+                                />
+                                {conceptImages.length > 1 && (
+                                  <div className="concept-image-picker">
+                                    <StudioSelect
+                                      label="Concept image"
+                                      value={String(imageIndex)}
+                                      options={conceptImages.map(
+                                        (f, index) => ({
+                                          value: String(index),
+                                          label: f.name,
+                                        }),
+                                      )}
+                                      onChange={(index) =>
+                                        setView({
+                                          key: viewKey,
+                                          index: Number(index),
+                                        })
+                                      }
+                                    />
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <Suspense
+                                fallback={
+                                  <div className="loading">Loading model…</div>
+                                }
+                              >
+                                <Viewer
+                                  url={fileUrl(revision, "model")}
+                                  clip={clip}
+                                  time={time}
+                                  playing={playing}
+                                  annotate={annotate}
+                                  onPin={pinSelected}
+                                  focusPin={focusPin}
+                                  camera={camera}
+                                  neutral={neutral}
+                                />
+                              </Suspense>
+                            )}
                           </motion.section>
-                        )}
-                      </AnimatePresence>
-                    </motion.div>
-                    <Transport
-                      playing={playing}
-                      disabled={!revision.clips.length}
-                      time={timeLabel}
-                      duration={duration}
-                      speed={speed}
-                      loop={looping}
-                      clips={revision.clips}
-                      clip={clip}
-                      onToggle={() => {
-                        if (!playing && time.current >= duration) {
-                          time.current = 0;
-                          setTimeLabel(0);
-                        }
-                        setPlaying(!playing);
-                      }}
-                      onSeek={(value) => {
-                        setPlaying(false);
-                        time.current = value;
-                        setTimeLabel(value);
-                      }}
-                      onSpeed={setSpeed}
-                      onLoop={() => setLooping(!looping)}
-                      onClip={(value) => {
-                        setClip(value);
-                        time.current = 0;
-                        setTimeLabel(0);
-                      }}
-                    />
-                    <div className="playback view-tools">
-                      <button
-                        aria-pressed={neutral}
-                        onClick={() => setNeutral(!neutral)}
-                      >
-                        Neutral material
-                      </button>
-                      <button
-                        aria-pressed={annotate}
-                        disabled={revision.stage === "sketch"}
-                        onClick={() => {
-                          setAnnotate(!annotate);
-                          setPlaying(false);
-                        }}
-                      >
-                        {" "}
-                        {annotate ? "Click a model point" : "Pin feedback"}
-                      </button>
-                    </div>
-                    <p className="stage-hint">
-                      {mode === "animation"
-                        ? "Review this revision’s reusable clips."
-                        : "Drag to orbit · scroll to inspect"}{" "}
-                      {other
-                        ? "Comparison shares the camera and playback time."
-                        : ""}
-                    </p>
-                  </>
-                ) : (
-                  <div className="stage-empty">
-                    {revisionId && revisionId !== "[missing]" ? (
-                      <p>
-                        The selected revision is no longer available. Choose
-                        another revision from the trail.
-                      </p>
-                    ) : (
-                      <>
-                        No {stageName(stage)} candidate yet.{" "}
-                        {stage === "study" || stage === "model" ? (
-                          <span>
-                            Select and approve an exact{" "}
-                            {stage === "study" ? "2D Concept" : "3D Prototype"}{" "}
-                            revision, then use its advancement prompt.
-                          </span>
-                        ) : (
-                          <button
-                            onClick={() =>
-                              copy(
-                                "Create a new 2D Concept candidate for this asset (stored stage: sketch). Read current decisions and feedback first. Do not advance to 3D.",
-                              )
+                          <AnimatePresence initial={false}>
+                            {other && (
+                              <motion.section
+                                className="review-stage comparison-stage"
+                                key="comparison"
+                                initial={{ opacity: 0, x: 24, flexGrow: 0 }}
+                                animate={{ opacity: 1, x: 0, flexGrow: 1 }}
+                                exit={{ opacity: 0, x: 24, flexGrow: 0 }}
+                                transition={{ duration: 0.28, ease }}
+                              >
+                                <div className="stage-label">
+                                  <span>{other.id} · comparison</span>
+                                  <span>
+                                    {!clip ||
+                                    other.clips.some((c) => c.name === clip)
+                                      ? "Camera & time linked"
+                                      : "Selected clip unavailable"}
+                                  </span>
+                                </div>
+                                <Suspense
+                                  fallback={
+                                    <div className="loading">
+                                      Loading comparison…
+                                    </div>
+                                  }
+                                >
+                                  <Viewer
+                                    url={fileUrl(other, "model")}
+                                    clip={clip}
+                                    time={time}
+                                    playing={playing}
+                                    annotate={false}
+                                    onPin={() => {}}
+                                    camera={camera}
+                                    neutral={neutral}
+                                  />
+                                </Suspense>
+                              </motion.section>
+                            )}
+                          </AnimatePresence>
+                        </motion.div>
+                        <Transport
+                          playing={playing}
+                          disabled={!revision.clips.length}
+                          time={timeLabel}
+                          duration={duration}
+                          speed={speed}
+                          loop={looping}
+                          clips={revision.clips}
+                          clip={clip}
+                          onToggle={() => {
+                            if (!playing && time.current >= duration) {
+                              time.current = 0;
+                              setTimeLabel(0);
                             }
-                          >
-                            Copy concept prompt
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-                <div className="asset-footer">
-                  <div>
-                    <h2>Revision trail</h2>
-                    <div className="revision-trail">
-                      {revisions.map((r) => (
-                        <button
-                          className={r.id === revision?.id ? "active" : ""}
-                          key={r.id}
-                          onClick={() => {
-                            setRevisionId(r.id);
-                            if (mode === "assets") setStage(r.stage);
+                            setPlaying(!playing);
                           }}
-                        >
-                          {r.id === revision?.id && (
-                            <Selection id="selected-revision" />
-                          )}
-                          <strong>{r.id}</strong>
-                          <span>
-                            {stageName(r.stage)} ·{" "}
-                            {p && isApproved(p, r) ? "Accepted" : "Candidate"}
-                          </span>
-                          <span>{r.summary}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-            {p && revision && revision.stage !== "sketch" && (
-              <ReferencePanel
-                key={`${p.id}/${revision.id}`}
-                p={p}
-                revisionId={revision.id}
-                onRefresh={() => {
-                  const pid = p.id;
-                  get("/api/projects/" + pid)
-                    .then((data) => {
-                      if (selectedProject.current === pid)
-                        setP((old) =>
-                          old && old.version >= data.version ? old : data,
-                        );
-                    })
-                    .catch(() => {});
-                }}
-              />
-            )}
-          </main>
-          <aside className="inspector">
-            <h2>Review notes</h2>
-            {revision ? (
-              <>
-                <p className="muted">
-                  Feedback stays with <strong>{revision.id}</strong>.
-                </p>
-                {pendingPin && (
-                  <div className="pin-summary">
-                    Pinned to {pendingPin.objectId} · {pendingPin.clip} at{" "}
-                    {pendingPin.time.toFixed(2)}s
-                    <button onClick={() => setPendingPin(undefined)}>
-                      Clear pin
-                    </button>
-                  </div>
-                )}
-                <textarea
-                  aria-label="Feedback"
-                  placeholder="What would you change?"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
-                <button
-                  className="primary"
-                  disabled={!note.trim() || busy}
-                  onClick={() =>
-                    review({
-                      type: "feedback",
-                      revisionId: revision.id,
-                      text: note,
-                      pin: pendingPin,
-                    })
-                  }
-                >
-                  Save feedback
-                </button>
-                <div
-                  className="feedback-list"
-                  aria-label="Review findings and owner feedback"
-                >
-                  {feedback.map((f, i) => (
-                    <article key={f.id}>
-                      <span className="note-number">{i + 1}</span>
-                      <div>
-                        <p>{f.text}</p>
-                        <small>
-                          {f.origin === "agent-review"
-                            ? "Review finding"
-                            : "Owner feedback"}{" "}
-                          · {f.resolved ? "Resolved" : "Open"}
-                          {f.pin
-                            ? ` · ${f.pin.objectId} · ${f.pin.time.toFixed(2)}s`
-                            : ""}
-                        </small>
-                        {f.pin && (
+                          onSeek={(value) => {
+                            setPlaying(false);
+                            time.current = value;
+                            setTimeLabel(value);
+                          }}
+                          onSpeed={setSpeed}
+                          onLoop={() => setLooping(!looping)}
+                          onClip={(value) => {
+                            setClip(value);
+                            time.current = 0;
+                            setTimeLabel(0);
+                          }}
+                        />
+                        <div className="playback view-tools">
                           <button
+                            aria-pressed={neutral}
+                            onClick={() => setNeutral(!neutral)}
+                          >
+                            Neutral material
+                          </button>
+                          <button
+                            aria-pressed={annotate}
+                            disabled={revision.stage === "sketch"}
                             onClick={() => {
-                              setFocusPin(f.pin);
-                              camera.current = {
-                                position: f.pin!.camera,
-                                target: f.pin!.target,
-                                source: "feedback",
-                              };
-                              setClip(f.pin!.clip);
-                              time.current = f.pin!.time;
-                              setTimeLabel(time.current);
+                              setAnnotate(!annotate);
                               setPlaying(false);
                             }}
                           >
-                            View pinned moment
+                            {" "}
+                            {annotate ? "Click a model point" : "Pin feedback"}
                           </button>
+                        </div>
+                        <p className="stage-hint">
+                          {mode === "animation"
+                            ? "Review this revision’s reusable clips."
+                            : "Drag to orbit · scroll to inspect"}{" "}
+                          {other
+                            ? "Comparison shares the camera and playback time."
+                            : ""}
+                        </p>
+                      </>
+                    ) : (
+                      <div className="stage-empty">
+                        {revisionId && revisionId !== "[missing]" ? (
+                          <p>
+                            The selected revision is no longer available. Choose
+                            another revision from the trail.
+                          </p>
+                        ) : (
+                          <>
+                            {stage === "all"
+                              ? "No revisions yet."
+                              : "No " +
+                                stageName(stage) +
+                                " candidate yet."}{" "}
+                            {stage === "study" || stage === "model" ? (
+                              <span>
+                                {developmentMode.effectiveMode === "development"
+                                  ? "Select an exact "
+                                  : "Select and approve an exact "}
+                                {stage === "study"
+                                  ? "2D Concept"
+                                  : "3D Prototype"}{" "}
+                                revision, then use its advancement prompt.
+                              </span>
+                            ) : !assetRequests.length ? (
+                              <button
+                                disabled={!dataRoot}
+                                onClick={() =>
+                                  copyText(
+                                    standardConceptPrompt(
+                                      repo,
+                                      dataRoot!,
+                                      p,
+                                      assetId,
+                                    ),
+                                  )
+                                }
+                              >
+                                Copy concept prompt
+                              </button>
+                            ) : null}
+                          </>
                         )}
                       </div>
-                    </article>
-                  ))}
-                </div>
-                <Disclosure className="accept-section" title="Acceptance">
-                  <p>
-                    {p && isApproved(p, revision)
-                      ? "You approved this exact revision for its stage. New edits create an unapproved candidate. Approval does not guarantee production readiness."
-                      : `Approve exact revision ${revision.id} for its stage when its design is ready to advance. This does not guarantee production readiness.`}
-                  </p>
-                  <button
-                    disabled={busy || !!(p && isApproved(p, revision))}
-                    onClick={() =>
-                      review({ type: "accept", revisionId: revision.id })
-                    }
-                  >
-                    {p && isApproved(p, revision)
-                      ? "Accepted"
-                      : "Accept this revision"}
-                  </button>
-                  <Disclosure title="Source files" initialOpen={false}>
-                    {revision.files.map((f) => (
-                      <a
-                        key={f.id}
-                        href={`/api/projects/${p!.id}/revisions/${revision.id}/files/${f.id}`}
-                        download={f.name}
+                    )}
+                    <div className="asset-footer">
+                      <div>
+                        <h2>Revision trail</h2>
+                        <div className="revision-trail">
+                          {revisions.map((r) => (
+                            <button
+                              className={r.id === revision?.id ? "active" : ""}
+                              key={r.id}
+                              onClick={() => {
+                                setRevisionId(r.id);
+                                if (mode === "assets") setStage(r.stage);
+                              }}
+                            >
+                              {r.id === revision?.id && (
+                                <Selection id="selected-revision" />
+                              )}
+                              <strong>{r.id}</strong>
+                              <span>
+                                {stageName(r.stage)} ·{" "}
+                                {p && isApproved(p, r)
+                                  ? "Accepted"
+                                  : "Candidate"}
+                              </span>
+                              <span>{r.summary}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+                {p && revision && revision.stage !== "sketch" && (
+                  <ReferencePanel
+                    key={`${p.id}/${revision.id}`}
+                    p={p}
+                    revisionId={revision.id}
+                    onRefresh={() => {
+                      const pid = p.id;
+                      get("/api/projects/" + pid)
+                        .then((data) => {
+                          if (selectedProject.current === pid)
+                            setP((old) =>
+                              old && old.version >= data.version ? old : data,
+                            );
+                        })
+                        .catch(() => {});
+                    }}
+                  />
+                )}
+              </main>
+              <aside className="inspector">
+                <h2>Review notes</h2>
+                {revision ? (
+                  <>
+                    <p className="muted">
+                      Feedback stays with <strong>{revision.id}</strong>.
+                    </p>
+                    {pendingPin && (
+                      <div className="pin-summary">
+                        Pinned to {pendingPin.objectId} · {pendingPin.clip} at{" "}
+                        {pendingPin.time.toFixed(2)}s
+                        <button onClick={() => setPendingPin(undefined)}>
+                          Clear pin
+                        </button>
+                      </div>
+                    )}
+                    <textarea
+                      aria-label="Feedback"
+                      placeholder="What would you change?"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                    <button
+                      className="primary"
+                      disabled={!note.trim() || busy}
+                      onClick={() =>
+                        review({
+                          type: "feedback",
+                          revisionId: revision.id,
+                          text: note,
+                          pin: pendingPin,
+                        })
+                      }
+                    >
+                      Save feedback
+                    </button>
+                    <div
+                      className="feedback-list"
+                      aria-label="Review findings and owner feedback"
+                    >
+                      {feedback.map((f, i) => (
+                        <article key={f.id}>
+                          <span className="note-number">{i + 1}</span>
+                          <div>
+                            <p>{f.text}</p>
+                            <small>
+                              {f.origin === "agent-review"
+                                ? "Review finding"
+                                : "Owner feedback"}{" "}
+                              · {f.resolved ? "Resolved" : "Open"}
+                              {f.pin
+                                ? ` · ${f.pin.objectId} · ${f.pin.time.toFixed(2)}s`
+                                : ""}
+                            </small>
+                            {f.pin && (
+                              <button
+                                onClick={() => {
+                                  setFocusPin(f.pin);
+                                  camera.current = {
+                                    position: f.pin!.camera,
+                                    target: f.pin!.target,
+                                    source: "feedback",
+                                  };
+                                  setClip(f.pin!.clip);
+                                  time.current = f.pin!.time;
+                                  setTimeLabel(time.current);
+                                  setPlaying(false);
+                                }}
+                              >
+                                View pinned moment
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                    <Disclosure className="accept-section" title="Acceptance">
+                      <p>
+                        {p && isApproved(p, revision)
+                          ? "You approved this exact revision for its stage. New edits create an unapproved candidate. Approval does not guarantee production readiness."
+                          : `Approve exact revision ${revision.id} for its stage when its design is ready to advance. This does not guarantee production readiness.`}
+                      </p>
+                      <button
+                        disabled={busy || !!(p && isApproved(p, revision))}
+                        onClick={() =>
+                          review({ type: "accept", revisionId: revision.id })
+                        }
                       >
-                        {f.name}
-                      </a>
+                        {p && isApproved(p, revision)
+                          ? "Accepted"
+                          : "Accept this revision"}
+                      </button>
+                      <Disclosure title="Source files" initialOpen={false}>
+                        {revision.files.map((f) => (
+                          <a
+                            key={f.id}
+                            href={`/api/projects/${p!.id}/revisions/${revision.id}/files/${f.id}`}
+                            download={f.name}
+                          >
+                            {f.name}
+                          </a>
+                        ))}
+                      </Disclosure>
+                    </Disclosure>
+                  </>
+                ) : (
+                  <p className="muted">
+                    {assetId
+                      ? "Review notes appear after a revision is published."
+                      : "Select an asset to inspect its work."}
+                  </p>
+                )}
+                {staleChecklistRevision && (
+                  <p className="muted">
+                    This revision belongs to an earlier checklist.
+                  </p>
+                )}
+                {p && assetId && dataRoot && (
+                  <ConceptRequests
+                    project={p}
+                    assetId={assetId}
+                    revisionId={revision?.id}
+                    busy={busy}
+                    copy={(request) =>
+                      copyText(
+                        standardConceptPrompt(
+                          repo,
+                          dataRoot,
+                          p,
+                          assetId,
+                          request,
+                        ),
+                      )
+                    }
+                    advance={(request) => {
+                      if (revision)
+                        void copy(revisionAction(p, revision, true, request));
+                    }}
+                    review={review}
+                  />
+                )}
+                {p && assetId && (
+                  <SharedRevisions
+                    key={p.id + ":" + assetId}
+                    project={p}
+                    assetId={assetId}
+                    revisionId={revision?.id}
+                    busy={busy}
+                    review={review}
+                  />
+                )}
+                <Disclosure className="decisions" title="Design decisions">
+                  {p?.decisions
+                    .filter(
+                      (d) =>
+                        (!d.scope || d.scope === assetId) &&
+                        !p.decisions.some((n) => n.supersedes === d.id),
+                    )
+                    .map((d) => (
+                      <p key={d.id}>{d.text}</p>
                     ))}
-                  </Disclosure>
+                  <p className="muted">
+                    When you settle a lasting project or asset choice, ask Codex
+                    to save it as a design decision. Record asset defects in
+                    review findings.
+                  </p>
                 </Disclosure>
-              </>
-            ) : (
-              <p className="muted">Select an asset to inspect its work.</p>
-            )}
-            <Disclosure className="decisions" title="Design decisions">
-              {p?.decisions
-                .filter(
-                  (d) =>
-                    (!d.scope || d.scope === assetId) &&
-                    !p.decisions.some((n) => n.supersedes === d.id),
-                )
-                .map((d) => (
-                  <p key={d.id}>{d.text}</p>
-                ))}
-              <p className="muted">
-                When you settle a lasting project or asset choice, ask Codex to
-                save it as a design decision. Record asset defects in review
-                findings.
-              </p>
-            </Disclosure>
-          </aside>
+              </aside>
+            </>
+          )}
         </div>
         <AnimatePresence>
           {copied && (

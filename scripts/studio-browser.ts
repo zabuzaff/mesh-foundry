@@ -1,3 +1,4 @@
+import { withCompositionSlots } from "./composition-fixture.js";
 import type { Project } from "../shared/schema.js";
 import sharp from "sharp";
 import { legacyFixture } from "./legacy-fixture.js";
@@ -7,7 +8,14 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { extractFamilyMeasurements } from "../server/family-measurements.js";
 import { makeApp } from "../server/app.js";
+import { sceneLoomLibraryId } from "../server/store.js";
+import {
+  checklistDigest,
+  checklistRequests,
+  verifiedChecklist,
+} from "../server/checklists.js";
 const root = await mkdtemp(join(tmpdir(), "mesh-foundry-browser-"));
 const port = 4324,
   url = `http://127.0.0.1:${port}`;
@@ -444,7 +452,7 @@ try {
   await projectActions.focus();
   await page.keyboard.press("Enter");
   await expect(
-    page.getByRole("menuitem", { name: "Copy new concept prompt" }),
+    page.getByRole("menuitem", { name: "Copy concept prompt" }),
   ).toBeFocused();
   await page.screenshot({
     path: "artifacts/studio-project-actions.png",
@@ -454,9 +462,9 @@ try {
   await expect(projectActions).toBeFocused();
   await projectActions.click();
 
-  await checkCopy("Copy new concept prompt", [
+  await checkCopy("Copy concept prompt", [
     "project empty-studio",
-    "Create a separate asset",
+    "Create one separate asset",
   ]);
   assert(
     !(await page.evaluate(() => navigator.clipboard.readText())).includes(
@@ -469,6 +477,9 @@ try {
   await checkCopy("Copy concept revision prompt", [
     "concept-r1",
     "stage sketch",
+    "Stage: 2D Concept (sketch)",
+    "Compare proportions, scale reference, pivot, clearance",
+    "Handoff: owner for concept approval",
     "approval is not required for revision work",
   ]);
   await page
@@ -494,21 +505,13 @@ try {
     path: "artifacts/studio-revision-actions.png",
     animations: "disabled",
   });
-  await checkCopy("Copy detailed 2D concept prompt", [
-    "exact revision concept-r1",
-    "concept.png",
-    "front, front-right, right, back-right, back, back-left, left, and front-left",
-    "scale, baseline, proportions, and design",
-    "Attach all eight separate images",
-    "Prepare only missing views",
-    "budget for the 30-file revision limit",
-    "grouping angles into labeled part sheets",
-    "create dedicated part drawings from the approved design",
-    "do not count as dedicated part drawings",
-    "carry forward all approved detail images unchanged",
-    "parentId concept-r1, stage sketch",
-    root,
-  ]);
+  await expect(turnaroundCopy).toHaveCount(0);
+  await expect(
+    page.getByRole("menuitem", {
+      name: /3D detailed|concept (correction|review)/i,
+    }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await checkCopy("Copy 3D prototype prompt", [
     "empty-studio",
     "crate",
@@ -592,6 +595,9 @@ try {
     "exact revision prototype-r1",
     "exact revision concept-r1",
     "capture the exact exported GLB",
+    "Stage: 3D Prototype review",
+    "Record dimension, pivot and scale measurements",
+    "Handoff: the asset builder",
     "Number the images SS1, SS2",
     "clickable local file link using the absolute path",
     "finding.add",
@@ -749,7 +755,7 @@ try {
       .filter({ has: page.getByText(id, { exact: true }) })
       .click();
   await selectRevision("model-r1");
-  const syncLabel = "Copy Scene Loom sync handoff";
+  const syncLabel = "Copy accepted asset handoff";
   const syncCopy = page.getByRole("menuitem", { name: syncLabel, exact: true });
   await projectActions.click();
   const readManifest = async () => {
@@ -757,10 +763,13 @@ try {
     return JSON.parse(clipboard.slice(clipboard.indexOf("\n{") + 1));
   };
   const payload = [
-    "Sync accepted assets in Scene Loom",
+    "Stage: accepted asset handoff to Scene Loom",
     "Paste this handoff into the Codex chat",
     "Scene Loom CLI project read and scene read",
-    "Keep that fallback read-only in both apps.",
+    "Keep the handoff read-only in both apps.",
+    "current approved checklist",
+    "scene gates STORYBOARD_ID SCENE_ID",
+    "Handoff: the Scene Loom agent and owner",
     "Keep a valid prototype pin even when a developed model also has approval.",
     "ask which source to pin",
     "read empty-studio",
@@ -796,6 +805,9 @@ try {
     {
       revisionId: "model-r1",
       hash: createHash("sha256").update(glb).digest("hex"),
+      fixture: true,
+      sourceChecklist: null,
+      ownerCarries: [],
     },
   );
   await projectActions.click();
@@ -917,9 +929,9 @@ try {
   await checkCopy("Copy 3D prototype prompt", [
     "exact revision concept-r2",
     "use all 9 image files",
-    "use all eight full-asset views even if detail images are also attached",
-    "cardinal views to establish proportions and depth",
-    "diagonal views to check how the volumes join",
+    "Use all eight full-asset views",
+    "proportions and depth in cardinal views",
+    "volume joins in diagonals",
     "Use dedicated part drawings to model construction and fit",
     "follow the sketch parentId chain for this asset",
     "parentId concept-r2, stage study",
@@ -932,6 +944,642 @@ try {
     "parentId concept-r1, stage sketch",
   ]);
   assert.equal((await service.store.read("empty-studio")).revisions.length, 5);
+  const proof = await service.store.read("proof");
+  const sharedCurrent = { assetId: "human", revisionId: "material-study" };
+  await service.store.apply("proof", {
+    requestId: "shared-browser-propose",
+    expectedVersion: proof.version,
+    operations: [
+      ...["North", "South"].map((name) => ({
+        type: "asset.create",
+        asset: {
+          id: name.toLowerCase(),
+          name,
+          categoryId: "characters",
+          purpose: "",
+          base: sharedCurrent,
+        },
+      })),
+      {
+        type: "shared.propose",
+        amendment: {
+          id: "browser-amendment",
+          current: sharedCurrent,
+          proposedRevisionId: "material-successor",
+          invariantChange: "Preserve the base dimensions and rest pose.",
+          rationale: "Refine the shared materials for seated scenes.",
+        },
+      },
+    ],
+  });
+  await choose("Project", "Authoring proof");
+  await page.getByRole("button", { name: "All work", exact: true }).click();
+  await selectRevision("material-study");
+  await page.locator("canvas").waitFor();
+  await expect(
+    page.getByText(
+      "Prompt copied. Paste into Codex and send. Direction is optional.",
+    ),
+  ).toBeHidden();
+  await expect(page.getByText("Affects 2 variants")).toBeVisible();
+  const amendmentPanel = page.locator(".shared-revisions");
+  await page.screenshot({
+    path: "artifacts/studio-shared-desktop.png",
+    fullPage: true,
+  });
+  await amendmentPanel
+    .getByRole("button", { name: "Approve amendment", exact: true })
+    .click();
+  await expect(page.getByText("Approved for build")).toBeVisible();
+  await service.store.apply("proof", {
+    requestId: "shared-browser-publish",
+    expectedVersion: (await service.store.read("proof")).version,
+    operations: [
+      {
+        type: "revision.publish",
+        id: "material-successor",
+        assetId: "human",
+        parentId: "material-study",
+        stage: "study",
+        summary: "Shared successor",
+        amendmentId: "browser-amendment",
+        files,
+        toolVersions: {},
+      },
+    ],
+  });
+  const repinAll = amendmentPanel.getByRole("button", {
+    name: "Repin all 2 variants",
+  });
+  await expect(repinAll).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await amendmentPanel.scrollIntoViewIfNeeded();
+  await amendmentPanel.screenshot({
+    path: "artifacts/studio-shared-narrow.png",
+  });
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
+  await repinAll.click();
+  await expect(page.getByText("0 variants remain pinned")).toBeVisible();
+  const updatedProof = await service.store.read("proof");
+  assert.deepEqual(updatedProof.sharedRepins?.[0].variantAssetIds, [
+    "north",
+    "south",
+  ]);
+  const compositionFixture = await service.store.bundle("proof");
+  const checklistBody = {
+    format: "scene-rehearsal-approved-checklist",
+    version: 1,
+    units: { length: "meter", up: "Y", rotation: "euler-xyz-radians" },
+    source: {
+      loomProjectId: "fixture-game",
+      storyboardId: "fixture-board",
+      sceneId: "fixture-office",
+      loomContentRevision: 1,
+      draftId: "8".repeat(64),
+      sceneRevision: 1,
+      checklistRevision: 1,
+      contentDigest: checklistDigest("seat posture"),
+    },
+    characterSpec: {
+      id: "proof-body",
+      version: 1,
+      revision: "base",
+      evidenceDigest: checklistDigest("rig evidence"),
+    },
+    approval: { approvedAt: "2026-11-25T00:00:00.000Z" },
+    items: [
+      {
+        type: "asset",
+        id: "body-requirement",
+        label: "Body requirement",
+        assetId: "human",
+        name: "Human base",
+        dimensions: [0.5, 1.5, 0.5],
+        pivot: { anchor: "base-center", position: [0, 0, 0] },
+        clearances: [
+          {
+            id: "body-zone",
+            label: "Body zone",
+            center: [0, 1, 0],
+            size: [1, 2, 1],
+            rotationEuler: [0, 0, 0],
+          },
+        ],
+        scaleReference: { assetId: "human", label: "Human base", height: 1.5 },
+      },
+      { type: "space", id: "office", label: "Office", dimensions: [4, 3, 4] },
+      {
+        type: "placement",
+        id: "office-seat",
+        label: "Office seat",
+        assetId: "human",
+        spaceId: "office",
+        position: [0, 0, 0],
+        rotationEuler: [0, 0, 0],
+      },
+      {
+        type: "behavior",
+        id: "reach",
+        label: "Reach",
+        name: "Reach",
+        trigger: "When seated",
+        pin: { type: "asset", assetId: "human", placementId: "office-seat" },
+        anchor: { spaceId: "office", position: [0, 0, 0], facingYaw: 0 },
+        pose: "sit",
+        durationSeconds: 1,
+        loop: { mode: "once" },
+        reachTargets: [
+          { id: "hand", channel: "rightHand", position: [0.3, 0.82, 0] },
+        ],
+        clearances: [],
+        props: [],
+      },
+    ],
+  };
+  const checklist = verifiedChecklist({
+    ...checklistBody,
+    specDigest: checklistDigest(checklistBody),
+  });
+  const compositionProjectId = sceneLoomLibraryId(
+    checklist.source.loomProjectId,
+  );
+  const requests = checklistRequests(checklist);
+  Object.assign(compositionFixture.project, {
+    id: compositionProjectId,
+    name: "Composition proof",
+    sceneLoomProjectId: checklist.source.loomProjectId,
+    checklistImports: [checklist],
+    conceptRequests: requests,
+  });
+  const pinnedModel = compositionFixture.project.revisions.find(
+    ({ id }) => id === sharedCurrent.revisionId,
+  )!;
+  pinnedModel.conceptRequestId = requests[0].id;
+  pinnedModel.sourceChecklist = requests[0].sourceChecklist;
+  compositionFixture.project.accepted.human = pinnedModel.id;
+  await service.store.importBundle(compositionFixture);
+  const bakeFile = join(root, "browser-composition.glb");
+  await writeFile(
+    bakeFile,
+    withCompositionSlots(
+      await readFile(join(fixture, "human.glb")),
+      ["seated-character", "fixture-prop"],
+      "static-mesh",
+    ),
+  );
+  const modelSourceHash = createHash("sha256")
+    .update(await readFile(bakeFile))
+    .digest("hex");
+  const familyModelHash = compositionFixture.project.revisions
+    .find(({ id }) => id === sharedCurrent.revisionId)!
+    .files.find(({ kind }) => kind === "model")!.hash;
+  const rig = await extractFamilyMeasurements(
+    Buffer.from(compositionFixture.blobs[familyModelHash], "base64"),
+    { requiredProperties: [], requiredBones: ["hips"] },
+  );
+  await service.store.apply(compositionProjectId, {
+    requestId: "composition-browser-publish",
+    expectedVersion: compositionFixture.project.version,
+    operations: [
+      {
+        type: "family.declare",
+        declaration: {
+          id: "browser-family",
+          revisionId: "browser-family-r1",
+          name: "Browser family",
+          base: sharedCurrent,
+          basis: {
+            version: 1,
+            space: "asset-local-y-up-metres",
+            method: "Fixture joint",
+          },
+          requiredProperties: [],
+          requiredBones: Object.keys(rig.bones),
+          baseline: {
+            sourceHash: familyModelHash,
+            properties: {},
+            bones: {},
+          },
+        },
+      },
+      {
+        type: "composition.publish",
+        compositionId: "seated-worktable",
+        name: "Seated worktable",
+        revision: {
+          id: "worktable-r1",
+          game: {
+            identity: "Fixture game",
+            commit: "0123456789abcdef".repeat(2) + "01234567",
+          },
+          change: "Review the seated clip with the pinned body.",
+          reason: "Check posture in context.",
+          parts: [
+            {
+              slotId: "seated-character",
+              ...sharedCurrent,
+              specRequestId: requests[0].id,
+            },
+            { slotId: "fixture-prop", assetId: "human", revisionId: "base" },
+          ],
+          bake: {
+            path: bakeFile,
+            tool: "Blender fixture",
+            reachFrames: {
+              "seated-character": {
+                placementId: "office-seat",
+                pelvisBoneId: "hips",
+                allowedReach: {
+                  reach: {
+                    rightHand: {
+                      metres: 0.32,
+                      basis: "Measured seated reach in the pinned fixture rig",
+                    },
+                  },
+                },
+                sceneToComposition: {
+                  position: [0.1, 0, 0],
+                  rotationEuler: [0, 0, 0],
+                  scale: [1, 1, 1],
+                },
+              },
+            },
+            clips: updatedProof.revisions
+              .find(({ id }) => id === "base")!
+              .clips.map(({ name }) => ({
+                name,
+                source: "fixtures/motion.ts",
+                sourceHash: modelSourceHash,
+              })),
+            measurements: [
+              {
+                id: "reach",
+                value: 0.3,
+                unit: "m",
+                basis: "Fixture reach measurement",
+              },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  await choose("Project", "Authoring proof");
+  await page.getByRole("button", { name: "Compositions", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "No compositions yet" }),
+  ).toBeVisible();
+  await checkCopy("Copy game bake prompt", [
+    "Stage: combined-asset game bake",
+    "New composition.",
+    "the exact pinned Foundry parts and placements",
+    "composition.publish",
+    "Handoff: owner and game agent",
+  ]);
+  await choose("Project", "Composition proof");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Compositions", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Seated worktable" }),
+  ).toBeVisible();
+  const stage = page.getByRole("region", { name: "Composition preview" });
+  await expect(stage.locator("canvas")).toBeVisible();
+  await expect(stage.getByRole("status")).toHaveCount(0);
+  await expect(stage.getByRole("alert")).toHaveCount(0);
+  await expect(
+    page.getByText("Unknown · no live game comparison"),
+  ).toBeVisible();
+  await expect(
+    page.getByText(modelSourceHash, { exact: true }).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText(checklist.source.contentDigest, { exact: true }),
+  ).toBeVisible();
+  await checkCopy("Copy game bake prompt", [
+    "Stage: combined-asset game bake",
+    "exact parent revision worktable-r1",
+    "seated-character",
+    "fixture-prop",
+    checklist.source.contentDigest,
+    modelSourceHash,
+    "one default-scene GLB root named for each slot",
+    "Handoff: owner and game agent",
+  ]);
+  await checkCopy(
+    syncLabel,
+    [
+      "Stage: accepted asset handoff to Scene Loom",
+      checklist.source.contentDigest,
+      pinnedModel.id,
+    ],
+    "Project actions",
+  );
+  assert.deepEqual(
+    (await readManifest()).assets.find(
+      ({ assetId }: { assetId: string }) => assetId === "human",
+    ).acceptedPrototype.sourceChecklist,
+    requests[0].sourceChecklist,
+  );
+  await choose("Animation clip", "walk");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  const animationTime = page.getByRole("slider", { name: "Animation time" });
+  await expect
+    .poll(async () => Number(await animationTime.inputValue()))
+    .toBeGreaterThan(0.1);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: "artifacts/studio-composition-desktop.png",
+    fullPage: true,
+  });
+
+  const placementEditor = page.getByRole("region", { name: "Edit placement" });
+  const positionX = placementEditor
+    .getByRole("group", { name: "Position (m)" })
+    .getByRole("spinbutton", { name: "X" });
+  await expect(
+    placementEditor.getByText(/^Fail · 0.400 m to target · 0.320 m allowed/),
+  ).toBeVisible();
+  await positionX.fill("1.25");
+  await expect(placementEditor).toContainText(/Fail · move bounds at least/);
+  await positionX.fill("0.25");
+  await expect(
+    placementEditor.getByText(/^Pass · 0.150 m to target · 0.320 m allowed/),
+  ).toBeVisible();
+  await expect(
+    placementEditor.getByText(/Pass · nearest bounds are/),
+  ).toBeVisible();
+  await placementEditor.getByRole("button", { name: "Save placement" }).click();
+  await expect(
+    page.getByText("Bake measurements are stale for this placement."),
+  ).toBeVisible();
+  const patch = page.getByRole("link", {
+    name: "Apply to game · download patch",
+  });
+  const exported = JSON.parse(
+    decodeURIComponent((await patch.getAttribute("href"))!.split(",")[1]),
+  );
+  assert.deepEqual(exported.overrides[0].position, [0.25, 0, 0]);
+  await page.screenshot({
+    path: "artifacts/studio-composition-placement-desktop.png",
+    fullPage: true,
+  });
+
+  const canvas = stage.locator("canvas");
+  async function gizmoPoint(channel: number, edge = false) {
+    const pixels = await sharp(await canvas.screenshot())
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const points: { x: number; y: number }[] = [];
+    for (let offset = 0; offset < pixels.data.length; offset += 4) {
+      if (
+        pixels.data[offset + channel] > 180 &&
+        [0, 1, 2].every(
+          (other) => other === channel || pixels.data[offset + other] < 80,
+        )
+      ) {
+        points.push({
+          x: (offset / 4) % pixels.info.width,
+          y: Math.floor(offset / 4 / pixels.info.width),
+        });
+      }
+    }
+    assert.ok(points.length, "The gizmo axis should be visible");
+    const axis = edge
+      ? points.sort((a, b) => b.x - a.x)[Math.floor(points.length * 0.05)]
+      : points[Math.floor(points.length / 2)];
+    const bounds = (await canvas.boundingBox())!;
+    return { x: bounds.x + axis.x, y: bounds.y + axis.y };
+  }
+  const start = await gizmoPoint(0);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 45, start.y, { steps: 8 });
+  await expect(positionX).not.toHaveValue("0.25");
+  await expect(
+    placementEditor.getByText(/^Pass · 0.150 m to target · 0.320 m allowed/),
+  ).toHaveCount(0);
+  await canvas.dispatchEvent("pointercancel", { pointerId: 1 });
+  await page.mouse.up();
+  await expect(positionX).toHaveValue("0.25");
+  const afterCancel = await service.store.read(compositionProjectId);
+  assert.equal(afterCancel.compositions![0].revisions.length, 2);
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 45, start.y, { steps: 8 });
+  await expect(positionX).not.toHaveValue("0.25");
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const project = await service.store.read(compositionProjectId);
+      return project.compositions![0].revisions.length;
+    })
+    .toBe(3);
+  for (const gesture of [
+    {
+      button: "Rotate",
+      channel: 2,
+      dx: 0,
+      dy: 45,
+      group: "Rotation (degrees)",
+      axis: "Z",
+      count: 4,
+    },
+    {
+      button: "Scale",
+      channel: 0,
+      dx: 45,
+      dy: 0,
+      group: "Scale",
+      axis: "X",
+      count: 5,
+    },
+  ]) {
+    await placementEditor.getByRole("button", { name: gesture.button }).click();
+    const field = placementEditor
+      .getByRole("group", { name: gesture.group, exact: true })
+      .getByRole("spinbutton", { name: gesture.axis });
+    const before = await field.inputValue();
+    const handle = await gizmoPoint(gesture.channel, true);
+    await page.mouse.move(handle.x, handle.y);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + gesture.dx, handle.y + gesture.dy, {
+      steps: 8,
+    });
+    await expect(field).not.toHaveValue(before);
+    await page.mouse.up();
+    await expect
+      .poll(async () => {
+        const project = await service.store.read(compositionProjectId);
+        return project.compositions![0].revisions.length;
+      })
+      .toBe(gesture.count);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await placementEditor.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "artifacts/studio-composition-placement-narrow.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const preview = await service.store.sharedAmendmentImpact(
+    compositionProjectId,
+    "browser-amendment",
+  );
+  await service.store.apply(
+    compositionProjectId,
+    {
+      requestId: "composition-browser-repin",
+      expectedVersion: preview.version,
+      action: {
+        type: "shared.repin",
+        amendmentId: "browser-amendment",
+        from: sharedCurrent,
+        to: { assetId: "human", revisionId: "material-successor" },
+        ...preview.impact,
+      },
+    },
+    true,
+  );
+  await expect(stage.getByText("Bake out of date")).toBeVisible();
+  const repinnedHead = (await service.store.read(compositionProjectId))
+    .compositions![0].headRevisionId;
+  await checkCopy("Copy game bake prompt", [
+    "exact parent revision " + repinnedHead,
+    "This head needs a fresh bake.",
+    "Earlier decoded roots are historical context",
+    "material-successor",
+  ]);
+  await expect(stage.locator("canvas")).toHaveCount(0);
+  await expect(
+    page.getByRole("group", { name: "Animation transport" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("seated-character · human / material-successor"),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({
+    path: "artifacts/studio-composition-stale-narrow.png",
+    fullPage: true,
+  });
+  const revisionChoice = page.getByRole("combobox", {
+    name: "Composition revision",
+  });
+  const viewBake = page.getByRole("button", {
+    name: "View last baked revision",
+  });
+  await viewBake.focus();
+  await page.keyboard.press("Enter");
+  await expect(revisionChoice).toBeFocused();
+  await expect(stage.getByText("Historical revision")).toBeVisible();
+  await expect(stage.locator("canvas")).toBeVisible();
+  await expect(stage.getByRole("status")).toHaveCount(0);
+  await expect(
+    page.getByText("seated-character · human / material-study"),
+  ).toBeVisible();
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
+  await page.screenshot({
+    path: "artifacts/studio-composition-history-narrow.png",
+    fullPage: true,
+  });
+  await expect(
+    page.getByText(checklist.source.contentDigest, { exact: true }),
+  ).toBeVisible();
+  await revisionChoice.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(revisionChoice).toBeFocused();
+  await choose("Project", "Empty studio");
+  await expect(
+    page.getByRole("heading", { name: "No compositions yet" }),
+  ).toBeVisible();
+  await expect(stage).toHaveCount(0);
+  const archiveFixture = await legacyFixture(
+    "study-history-proof",
+    "Study history proof",
+    "Archive",
+    "archived-prop",
+    [
+      { id: "inspect-first", stage: "study", files },
+      {
+        id: "inspect-second",
+        stage: "study",
+        files,
+        summary: "Review the second placement study",
+      },
+    ],
+  );
+  archiveFixture.project.compositionHistory = {
+    sourceProjectId: "historical-proof",
+    revisions: archiveFixture.project.revisions,
+    assets: archiveFixture.project.assets,
+    decisions: [],
+    feedback: [],
+    acceptance: [],
+    accepted: { "archived-prop": "inspect-second" },
+    renderSets: [],
+    handoffs: [],
+  };
+  archiveFixture.project.revisions = [];
+  archiveFixture.project.assets = [];
+  await service.store.importBundle(archiveFixture);
+  await choose("Project", "Study history proof");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "View study history" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Study history" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Selected in the original library."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Accept this revision" }),
+  ).toHaveCount(0);
+  const archiveDownload = page.waitForEvent("download");
+  await page.getByRole("link", { name: "human.glb", exact: true }).click();
+  assert.equal(
+    createHash("sha256")
+      .update(await readFile(await (await archiveDownload).path()))
+      .digest("hex"),
+    archiveFixture.project.compositionHistory.revisions[1].files[0].hash,
+  );
+  await page.screenshot({
+    path: "artifacts/studio-study-history-desktop.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await choose("Archived study", "archived-prop · Legacy technical fixture");
+  await expect(page.locator(".select-menu")).toHaveCount(0);
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
+  await page.screenshot({
+    path: "artifacts/studio-study-history-narrow.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Back to compositions" }).click();
+  await expect(
+    page.getByRole("heading", { name: "No compositions yet" }),
+  ).toBeVisible();
   assert.deepEqual(errors, []);
   assert.deepEqual(failed, []);
   await writeFile(

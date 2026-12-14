@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { readFile, writeFile, mkdir, unlink, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { References } from "./references.js";
+import { readCurrentChecklist } from "./checklists.js";
 import { Store, Conflict, sceneLoomLibraryId } from "./store.js";
 import { id, sceneLoomTarget } from "../shared/schema.js";
 export const defaultRoot = () =>
@@ -15,8 +16,19 @@ export async function makeApp(
   port = 4323,
   staticRoot = resolve("dist"),
 ) {
-  const store: Store = new Store(root, (target) =>
-    references.generationSource(target),
+  const store: Store = new Store(
+    root,
+    (target) => references.generationSource(target),
+    (checklist) =>
+      readCurrentChecklist(checklist, process.env.SCENE_REHEARSAL_URL),
+    ({ storyboardId, sceneId }) =>
+      references.cli(
+        references.connection(),
+        sceneId === undefined
+          ? ["project", "development-mode", storyboardId]
+          : ["scene", "development-mode", storyboardId, sceneId],
+        5000,
+      ),
   );
   await store.init();
   const references: References = new References(store, {
@@ -59,6 +71,15 @@ export async function makeApp(
   app.get("/api/projects", async () => store.list());
   app.get("/agent/projects", async () => store.list());
   for (const prefix of ["/api", "/agent"]) {
+    app.get(`${prefix}/projects/:id/development-mode`, async (req, reply) => {
+      const projectId = id.parse((req.params as { id: string }).id);
+      const assetId = id
+        .optional()
+        .parse((req.query as { assetId?: string }).assetId);
+      return reply
+        .header("Cache-Control", "no-store")
+        .send(await store.developmentMode(projectId, assetId));
+    });
     app.get(`${prefix}/projects/:id`, async (req: any) =>
       store.read(req.params.id),
     );
@@ -122,8 +143,60 @@ export async function makeApp(
   app.get("/agent/projects/:id/export", async (req: any) =>
     store.bundle(req.params.id),
   );
+  app.get("/api/projects/:id/shared-amendments/:aid/impact", async (req: any) =>
+    store.sharedAmendmentImpact(req.params.id, req.params.aid),
+  );
   app.post("/api/projects/:id/review", async (req: any) =>
     store.apply(req.params.id, req.body, true),
+  );
+  app.get(
+    "/api/projects/:id/compositions/:cid/revisions/:rid/bake",
+    async (req: any, reply) => {
+      const { file, bytes } = await store.compositionBake(
+        req.params.id,
+        req.params.cid,
+        req.params.rid,
+      );
+      return reply
+        .type(file.mime)
+        .header("X-Content-Type-Options", "nosniff")
+        .send(bytes);
+    },
+  );
+  app.get(
+    "/api/projects/:id/composition-history/:rid/renders/:set/:view",
+    async (req: any, reply) => {
+      const project = await store.read(req.params.id);
+      const render = project.compositionHistory?.renderSets.find(
+        ({ id, revisionId }) =>
+          id === req.params.set && revisionId === req.params.rid,
+      );
+      const output = render?.outputs.find(
+        ({ view }) => view === req.params.view,
+      );
+      if (!output) throw Error("Archive render not found");
+      return reply
+        .header("Content-Disposition", "attachment")
+        .type("image/png")
+        .header("X-Content-Type-Options", "nosniff")
+        .send(await references.bytes(output.hash));
+    },
+  );
+  app.get(
+    "/api/projects/:id/composition-history/:rid/files/:fid",
+    async (req: any, reply) => {
+      const { bytes } = await store.blob(
+        req.params.id,
+        req.params.rid,
+        req.params.fid,
+        true,
+      );
+      return reply
+        .type("application/octet-stream")
+        .header("Content-Disposition", "attachment")
+        .header("X-Content-Type-Options", "nosniff")
+        .send(bytes);
+    },
   );
   app.get(
     "/api/projects/:id/revisions/:rid/files/:fid",

@@ -144,7 +144,7 @@ Handoff input:
 
 `handoff` prepares a durable preview, verifies selected hashes and requires an existing target scene; it imports/publishes nothing. Inspect its source selection, target library/project/scene and existing-support count before explicitly running `send`. The studio shows handoffs only for the selected render set, with its exact set/revision identity and acceptance-at-render label. A different selection requires a new handoff ID. Leaving a prepared handoff unsent has no destination effect. Cancel handoff in the preview (or cancel-handoff in the CLI) closes it without importing/publishing; sending it then requires a new handoff ID. Cancellation never reverses a completed downstream publication.
 
-`send` imports exact owned PNG copies via the existing Scene Loom CLI, persisting each returned ID. It reads fresh destination contentRevision, appends only missing selected IDs to the current ordered supporting-image list, persists its exact batch/request ID, dry-runs, applies identical input and verifies the selected IDs. The sole patch field is supportingAssetIds: notes, title/description, main image, connections and positions are omitted. No eviction when the 30-supporting-image limit is exceeded. Imports can remain unattached after failure; they are never automatically deleted.
+`send` imports exact owned PNG copies via the existing Scene Loom CLI with kind `project-image`, persisting each verified ID. An older incomplete handoff can re-import the same bytes to classify an untyped image. It reads fresh destination contentRevision, appends only missing selected IDs to the current ordered supporting-image list, persists its exact batch/request ID, dry-runs, applies identical input and verifies the selected IDs. The sole patch field is supportingAssetIds: notes, title/description, main image, connections and positions are omitted. No eviction when the 30-supporting-image limit is exceeded. Imports can remain unattached after failure; they are never automatically deleted.
 
 Resume the same handoff after failures/ambiguous responses. It rereads the current scene and reconciles existing imported IDs; lost import responses retry identical bytes. Conflicts allocate a fresh attempt and recompute from current content, with at most three attempts per send. The journal retains attempts, digests, dry-run/results and completion revision. It never blindly replays a stale supporting list, including outside the destination's 100-receipt window. Completed handoffs are historical: retries do not reattach images later removed by the owner. Imported journals cannot execute a path different from the current operator-configured connection; prepare a new handoff for a different connection. Portable export/import/backups include and verify render blobs and provenance. As with existing portable projects, import into a separate library, not over an existing project.
 
@@ -198,9 +198,11 @@ existing same-stage source.
 stage tab without changing revisions, or choose a specific entry in the
 revision trail. The prominent action follows the selected revision: revise a
 concept, review or correct a 3D prototype or developed model, or advance an
-exact accepted concept or prototype. The remaining actions are under **More
-actions**. **Project actions → Copy new concept prompt** starts a separate
-asset. Copying prepares text only. Paste into Codex and send; direction is optional.
+exact concept or prototype. Strict mode requires its approval. A live
+development mode makes that approval advisory. The remaining actions are
+under **More actions**. **Copy concept prompt** opens the standard concept brief. For an
+imported checklist, it carries the approved per-asset spec. Copying prepares
+text only. Paste into Codex and send. Direction is optional.
 
 Model and prototype review prompts ask the agent to inspect the exact exported
 GLB, save numbered annotated evidence, and record verified defects in an
@@ -527,17 +529,260 @@ scale against the named scale-reference asset and report mismatches as
 findings. Without a spec the prompts tell the agent to ask the owner for
 dimensions and a scale reference rather than invent them.
 
-## Scene Loom sync handoff
+## Approved Rehearsal checklist intake
 
-**Project actions → Copy Scene Loom sync handoff** copies an inventory of
-owner-approved 3D prototypes and developed models, with exact revision IDs,
-GLB hashes and saved storyboard pins. Open the intended scene in Scene Loom
-and paste the handoff into the Codex chat working with **Sync accepted assets**.
-Use the live Loom scene mapping to verify selections and reread Foundry before
-pinning sources. Preserve valid scene pins at their approved stage and report
-replacements or ambiguous stage choices for resolution. If the sync action
-is unavailable, use the Loom CLI project and scene reads and return the
-verified manifest and gaps in chat without editing either app. Concept, development,
-review and correction prompts stay in Foundry's independent asset workflow.
+Configure the Foundry service with `SCENE_REHEARSAL_URL` pointing to the local
+Rehearsal service. Get the finalized checklist with Rehearsal's
+`spec DRAFT_ID --expect DIGEST --out PATH`. Use Foundry's `schema checklist`
+for the envelope and `schema batch` for the mutation. In the project library
+linked to the checklist's Loom project, submit a version-checked batch with
+one operation, `{ "type": "checklist.import", "checklist": <export> }`.
+If the linked library is missing, use Foundry's `create` with
+`sceneLoomProjectId` set to the export's `source.loomProjectId` and `id` set
+to `scene-loom-` followed by the lowercase hex SHA-256 of that ID's UTF-8
+bytes. Use the owning project ID with no trailing newline or JSON quotes.
+
+Foundry verifies the canonical export digest and checks the snapshot against
+the live Rehearsal service before committing. Approval relies on the configured
+local service. Reopened, stale or unavailable sources block new work against
+that snapshot. Reimporting the same scene checklist revision and digest or
+sending an older revision leaves the project unchanged. The same revision with
+a different digest is a conflict.
+
+Each ticked asset gets one request with a version 2 spec snapshot. Placements
+and relevant behavior contracts come from the same approved checklist.
+The copied concept prompt identifies the request. Send its `conceptRequestId`
+on the sketch publication. Foundry records the exact checklist lineage.
+For conflicting build specifications on a shared asset, use **Use this checklist
+spec** before continuing. **Carry forward** is an explicit owner
+action for an eligible accepted revision and the current checklist. A prior
+approval alone never transfers to a new checklist digest.
+
+The supported owner actions use the local browser review route. The agent
+batch route cannot perform them. A local process with shell access can fetch
+`/api/session` and obtain the browser session token.
+
+## Accepted asset handoff
+
+**Project actions → Copy accepted asset handoff** copies an inventory of
+owner-approved 3D prototypes and developed models with exact revision IDs,
+GLB hashes, checklist lineage, owner carries and saved storyboard pins.
+Paste the handoff into the chat working on the intended Loom scene. Read its
+current storyboard and scene and run the Loom CLI's `scene gates` command.
+Report stale or missing approvals, ambiguous stage choices and Not live
+reads. Preserve valid exact pins and return the verified inventory and gaps
+without editing either app.
 
 The retired `rehearsal.link` operation and `rehearsal` asset field no longer exist. A stored `rehearsal` field on an asset is dropped when the project is read and is gone after the next save. A storyboard asset suggestion pin is a different workflow.
+
+## Base family declarations and variant measurements
+
+Use `schema batch` for the exact payloads. In a version-checked batch,
+`family.declare` records a declaration with a stable family ID, its
+immutable declaration revision ID, an exact base asset revision, a versioned
+measurement method and required property and bone lists. Geometry values are
+metres in Y-up asset-local space. The method identifies the landmarks and
+procedure used for non-derivable values.
+
+Set a new variant asset's existing `base` pin to that exact base revision.
+Submit `family.review` with a unique report ID, the declaration revision ID,
+the exact candidate asset revision and its observations. Each measurement set
+pins the SHA-256 hash of the owned GLB. Supply declared landmark properties
+such as pelvis height. Leave GLB-derived values out, or submit them as
+cross-checks. A conflicting cross-check fails the report.
+
+The service derives active-scene width, height and depth from transformed mesh
+vertices in the default pose. Dimension measurements currently require
+uninstanced geometry. The pivot is the sole scene root's position, or the
+shared origin for multiple roots. Export the asset in its rest pose. Bone
+positions are active-skin joint node positions in the unplayed default scene,
+with stable unique joint names and nearest joint parents. This measures the
+exported rest positions and assumes the default pose represents rest.
+
+Project reads expose `baseFamilies` and `familyReviews` when present.
+Reports label each measurement `derived` or `agent-supplied` and include
+scalar values, signed differences, tolerance and per-property or per-bone
+verdicts. Scalar tolerance is 2% of the baseline's magnitude (1 mm when
+the baseline is zero). Required bone IDs and parents match exactly. Position
+differences up to 0.000001 m account for export noise. Missing, extra or
+mismatched measurements fail the report. Each new round can publish a new
+report ID and keeps prior evidence. Owner acceptance is a separate action.
+
+## Shared revision amendments and variant repins
+
+Before building a successor to a shared 3D revision, submit
+`shared.propose` with an amendment ID, the exact current asset/revision pin,
+a reserved successor revision ID, the intended invariant change or
+preservation, and the reason for the work. A revision is shared when it is a
+base-family source or is pinned by a variant. The selected base asset's
+**Shared revisions** inspector shows the proposal and the affected variants.
+The owner approves the impact in the browser before the agent builds.
+
+Read the amendment again before work and pass its ID as `amendmentId` on
+`revision.publish`. The publication must use the reserved ID and exact
+current pin as its parent. A changed dependent list requires renewed owner
+approval. Each previous approval and its impact remain in project history.
+
+The newly published revision leaves each dependent pinned to its original
+base. Where a family already exists, declare its successor under the same
+family ID with a new declaration revision ID pinned to the new base. The
+owner can then repin one listed variant or all remaining variants from the
+inspector. The browser submits the displayed scope, exact old/new pins and
+current project version. A successful repin keeps historical reviews and
+acceptance events. It reruns GLB-derived checks against the new declaration
+for the latest 3D candidate and any currently approved 3D stage revisions.
+Supply fresh landmark observations where the report marks them missing.
+
+## Composition bake storage
+
+**Compositions → Copy game bake prompt** asks the game agent to bake its own
+clips at a verified commit over the exact pinned parts. An empty worktable
+asks the owner to supply the initial pins and clip set. A current composition
+head includes its exact parent, part and spec pins, previous game commit and
+known clip sources. The prompt hands the decoded bake and measured checks to
+the owner for context review in Compositions.
+
+Publish a game-authored GLB via `apply PROJECT INPUT.json` with a
+`composition.publish` operation. The batch and project schemas are available
+through `schema batch` and `schema project`. Use a stable `compositionId`, a
+name on the first publication, and a new revision ID every time. Supply the
+current head as `parentId` for subsequent bakes, and use the normal
+`expectedVersion` and request ID rules.
+
+Each revision records the game identity, full Git commit, change, reason and
+stable part slots. Each slot pins one exact 3D asset revision in this library.
+Supply `specRequestId` to pin a specific imported checklist spec for the slot
+asset. It is required when the baked asset revision has checklist lineage.
+Foundry snapshots the current legacy version 1 asset spec when applicable
+and the slot has no checklist spec. A placement override uses composition
+space, metres, Y up, XYZ Euler radians and positive scale factors. Include a
+note explaining the override. Use `rotationEuler` for new overrides.
+New bakes require exactly one default-scene root named for each slot ID.
+Declared overrides must agree with the decoded root transforms. Earlier
+unmapped bakes remain available for playback.
+
+Give the bake's absolute path, tool, and one source locator and SHA-256 source
+hash for each named clip. Foundry validates the self-contained GLB, reads
+clip durations from it, and owns a content-addressed copy. Measurements are
+agent-supplied observations with an ID, basis, unit and finite value. The bake,
+its clip provenance and the observations apply to that exact revision. The
+game repository remains the source for clips and Foundry records the supplied
+game commit and source hashes as provenance. Optional `reachFrames` link
+a slot to an exact placement ID from its pinned checklist and supply a
+`sceneToComposition` transform and, where needed, the rig's exact
+`pelvisBoneId`. The publisher identifies the pelvis joint and Foundry uses
+its derived rest position. The editor uses that alignment and the
+pelvis rest bone from pinned family measurement evidence to estimate
+distance to the declared targets. Optional `allowedReach` records measured
+asset-local radii in metres by pinned behavior ID and target channel,
+with a `basis` describing each measurement. The placement estimate compares
+distance and limit in the same space, including scale. Clearance compares
+transformed asset-local zones against the other baked slots’ rest-pose
+bounding boxes and reports their nearest gap or minimum separation needed.
+Missing evidence displays as unknown. These estimates
+cannot certify zero overlap over a clip sweep. Record sweep method and
+sampling resolution separately in the bake observation’s `basis` field.
+
+A composition pin participates in shared amendment approval. The studio
+service exposes the current version and exact impact at
+`GET /api/projects/:id/shared-amendments/:aid/impact`. Include that impact in
+the owner review action `shared.approve` when compositions are affected.
+The owner review action `shared.repin` takes variant IDs and composition
+targets, each with its exact head revision and affected slot IDs. One
+composition target moves all its affected slots together. A multi-dependent
+action must match the full current impact under the expected project version.
+
+Repinning creates a successor revision that needs a fresh bake. Existing
+bakes and measurements stay attached to their prior revisions. The bake
+endpoint `GET /api/projects/:id/compositions/:cid/revisions/:rid/bake`
+serves the exact revision that owns the file. Repinned heads have no bake
+until a new publication supplies one with the head's part pins. Backup and
+portable export retain historical bakes.
+
+The browser's Compositions view opens the latest revision and can play
+historical bakes. A committed gizmo drag or numeric save at the head uses
+the owner review action `composition.place` with the current project version,
+composition ID, head revision ID, slot ID and placement. Each save creates a
+revision and retains the original bake. Independent roots can be previewed
+at the new placement with stale bake measurements. Coupled roots need a
+fresh bake. The downloaded placement patch carries the expected game commit,
+bake identity and coordinate basis, exact asset pins, and original baked
+and proposed transforms. The agent checks the commit and prior values
+before applying changes in the game repository.
+
+## Live development mode
+
+Foundry reads the switch through the configured Scene Loom CLI connection.
+Set absolute `SCENE_LOOM_CLI_DIR` and `SCENE_LOOM_DATA_DIR` on the Foundry
+service. Read `development-mode PROJECT [ASSET]` through the Foundry CLI
+to get `{ live, effectiveMode }`. The browser shows the live mode for its
+selected scope. Foundry uses the current checklist and explicit Loom scene
+pins to resolve exact storyboard and scene contexts. The strictest mode
+applies across affected assets and scenes. Unlinked libraries, missing
+targets, failed reads and invalid responses report Not live in strict mode.
+
+When advancing a revision, live development mode makes approval of its
+parent stage advisory. Candidates still follow the stage sequence and exact
+lineage. Shared amendments require owner approval in both modes. The owner
+still accepts exact revisions. Only Loom controls the development switch.
+Loom reads acceptance live through the unchanged Foundry agent project
+response, including exact checklist lineage and owner carries.
+
+## Offline workflow migration
+
+Use an independent, stopped copy of the Foundry data folder outside
+Application Support and the configured live library. Use three different
+absolute paths and existing destination parent directories. Output and
+backup must be new paths. Run a dry run first, then pass its reported digest
+to apply the reviewed plan.
+
+```sh
+npm run cli -- migrate /tmp/foundry-copy --output /tmp/foundry-next --backup /tmp/foundry-backup
+npm run cli -- migrate /tmp/foundry-copy --output /tmp/foundry-next --backup /tmp/foundry-backup --apply DIGEST
+```
+
+The command never starts a service or changes the source. It checks the
+project graph and owned bytes before publication. The independent backup
+preserves the source data and excludes credential and runtime files.
+Read `migration-report.json` in the output for the old and new library
+IDs, archived study IDs and unresolved records. Original backup and
+recovery metadata and any unconvertible records are preserved under
+`migration-history/source` and in the independent backup. The output keeps
+those records outside active project restore. Use the independent backup
+to recover file bytes referenced only by raw history after active assets
+have been cleared.
+
+For the inventoried Kairo source library at version 216, the tool archives
+its 83 study revisions under **Compositions → View study history**, preserving
+original files, provenance, approval history and surviving model lineage.
+When the inventory has changed, supply `--study-manifest /absolute/inspect.json`
+with `{ "revisionIds": ["EXACT-INSPECT-REVISION-ID"] }` on both commands.
+Review exactly which IDs will move. Other prototypes stay active. The migrated library retains its owning Loom project and existing library ID.
+Study history records the canonical named storyboard separately and reports
+stale Loom pins.
+Study history does not create a game bake or approval.
+
+Bun, Curls, Beard and Headphones remain separate. The base-family declaration
+needs the owner's exact canonical body and rig revision, exact variant
+revisions, agreed unit basis and landmarks, all 14 rest bone IDs and
+parentage, and a decision on variants that fail the measured checks.
+
+## Three-tool workflow verification
+
+Build Foundry and Rehearsal and generate Foundry's authoring proof fixtures
+before running the isolated test. Both sibling checkouts need their pinned
+dependencies installed.
+
+```sh
+SCENE_LOOM_TEST_CHECKOUT=/absolute/scene-loom \
+SCENE_REHEARSAL_TEST_CHECKOUT=/absolute/scene-rehearsal \
+npm run test:flow
+```
+
+The harness creates temporary libraries and starts the three local services.
+It creates a Loom project and child storyboard, finalizes a two-asset
+Rehearsal checklist through its browser, and publishes and owner-accepts
+exact 3D prototypes in Foundry. It verifies live acceptance, a changed
+checklist digest, a blocked strict start, an advisory development start,
+and Not live when Foundry stops. The proof models exercise the workflow
+gate and do not establish visual acceptance.

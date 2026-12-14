@@ -1,4 +1,12 @@
 import type { Project } from "./schema.js";
+export type DevelopmentModeStatus = {
+  live: boolean;
+  effectiveMode: "strict" | "development";
+};
+export const notLive: DevelopmentModeStatus = {
+  live: false,
+  effectiveMode: "strict",
+};
 export type Revision = Project["revisions"][number];
 export function approvedRevision(
   p: Project,
@@ -43,8 +51,7 @@ export function checkPublication(
   if (parent && parent.stage !== op.stage) {
     if (nextStage(parent.stage) !== op.stage)
       throw Error("Advance one asset stage at a time");
-    if (!isApproved(p, parent))
-      throw Error(`Approve exact revision ${parent.id} before advancing`);
+    if (!isApproved(p, parent)) return parent.id;
   } else if (!parent && op.stage !== "sketch") {
     throw Error(
       "Start with a 2D Concept, or supply parentId for revision/progression work",

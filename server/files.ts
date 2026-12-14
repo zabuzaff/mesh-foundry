@@ -8,6 +8,35 @@ import type { z } from "zod";
 import { upload } from "../shared/schema.js";
 export const hash = (b: Buffer | string) =>
   createHash("sha256").update(b).digest("hex");
+// Decode the embedded scene without browser texture APIs. inspectBytes validates
+// original material references and image bytes before using this server decoder.
+export function decodeGlbScene(bytes: Buffer, json: Record<string, any>) {
+  const clean = structuredClone(json);
+  delete clean.images;
+  delete clean.textures;
+  delete clean.materials;
+  for (const mesh of clean.meshes ?? [])
+    for (const primitive of mesh.primitives ?? []) delete primitive.material;
+  const encoded = Buffer.from(JSON.stringify(clean));
+  const padded = Buffer.alloc(Math.ceil(encoded.length / 4) * 4, 32);
+  encoded.copy(padded);
+  const rest = bytes.subarray(20 + bytes.readUInt32LE(12));
+  const rebuilt = Buffer.alloc(20 + padded.length + rest.length);
+  bytes.copy(rebuilt, 0, 0, 12);
+  rebuilt.writeUInt32LE(rebuilt.length, 8);
+  rebuilt.writeUInt32LE(padded.length, 12);
+  rebuilt.writeUInt32LE(0x4e4f534a, 16);
+  padded.copy(rebuilt, 20);
+  rest.copy(rebuilt, 20 + padded.length);
+  return new GLTFLoader().parseAsync(
+    rebuilt.buffer.slice(
+      rebuilt.byteOffset,
+      rebuilt.byteOffset + rebuilt.byteLength,
+    ),
+    "",
+  );
+}
+
 export async function inspectBytes(kind: string, bytes: Buffer) {
   let mime = "application/octet-stream",
     clips: { name: string; duration: number }[] = [];
@@ -62,30 +91,7 @@ export async function inspectBytes(kind: string, bytes: Buffer) {
         .raw()
         .toBuffer();
     }
-    const clean = structuredClone(json);
-    delete clean.images;
-    delete clean.textures;
-    delete clean.materials;
-    for (const mesh of clean.meshes ?? [])
-      for (const primitive of mesh.primitives ?? []) delete primitive.material;
-    const encoded = Buffer.from(JSON.stringify(clean));
-    const padded = Buffer.alloc(Math.ceil(encoded.length / 4) * 4, 32);
-    encoded.copy(padded);
-    const rest = bytes.subarray(20 + bytes.readUInt32LE(12));
-    const rebuilt = Buffer.alloc(20 + padded.length + rest.length);
-    bytes.copy(rebuilt, 0, 0, 12);
-    rebuilt.writeUInt32LE(rebuilt.length, 8);
-    rebuilt.writeUInt32LE(padded.length, 12);
-    rebuilt.writeUInt32LE(0x4e4f534a, 16);
-    padded.copy(rebuilt, 20);
-    rest.copy(rebuilt, 20 + padded.length);
-    const gltf = await new GLTFLoader().parseAsync(
-      rebuilt.buffer.slice(
-        rebuilt.byteOffset,
-        rebuilt.byteOffset + rebuilt.byteLength,
-      ),
-      "",
-    );
+    const gltf = await decodeGlbScene(bytes, json);
     clips = gltf.animations.map((c) => ({
       name: c.name,
       duration: c.duration,

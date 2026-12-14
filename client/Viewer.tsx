@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { transformMatrix, type GizmoMode } from "./CompositionPlacement";
+import type { PlacementTransform } from "../shared/schema";
 import type { z } from "zod";
 import { pin } from "../shared/schema";
 export type Pin = z.infer<typeof pin>;
@@ -9,6 +12,17 @@ export type CameraState = {
   position: number[];
   target: number[];
   source: string;
+};
+type PlacementPreview = {
+  roots: Record<string, PlacementTransform>;
+  transforms: Record<string, PlacementTransform>;
+  onBounds?: (bounds: Map<string, THREE.Box3>) => void;
+  gizmo?: {
+    slot: string;
+    mode: GizmoMode;
+    change: (value: PlacementTransform) => void;
+    commit: (value: PlacementTransform) => void;
+  };
 };
 export function Viewer({
   url,
@@ -21,6 +35,8 @@ export function Viewer({
   onCamera,
   neutral,
   focusPin,
+  loadingText,
+  placement,
 }: {
   url: string;
   clip: string;
@@ -32,15 +48,35 @@ export function Viewer({
   onCamera?: () => void;
   neutral: boolean;
   focusPin?: Pin;
+  loadingText?: string;
+  placement?: PlacementPreview;
 }) {
   const host = useRef<HTMLDivElement>(null),
-    props = useRef({ clip, playing, annotate, onPin, neutral, focusPin });
-  props.current = { clip, playing, annotate, onPin, neutral, focusPin };
+    props = useRef({
+      clip,
+      playing,
+      annotate,
+      onPin,
+      neutral,
+      focusPin,
+      placement,
+    });
+  props.current = {
+    clip,
+    playing,
+    annotate,
+    onPin,
+    neutral,
+    focusPin,
+    placement,
+  };
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const element = host.current!;
     let disposed = false;
     setError("");
+    setLoading(true);
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
@@ -74,6 +110,70 @@ export function Viewer({
     const controls = new OrbitControls(view, renderer.domElement);
     controls.target.set(0, 1, 0);
     controls.update();
+    const wrappers = new Map<
+      string,
+      { root: THREE.Group; inverse: THREE.Matrix4 }
+    >();
+    const handle = new THREE.Object3D();
+    const gizmo = new TransformControls(view, renderer.domElement);
+    let draggedSlot: string | undefined;
+    let moved = false;
+    let dragStart: PlacementTransform | undefined;
+    scene.add(handle, gizmo.getHelper());
+    function handleTransform(): PlacementTransform {
+      return {
+        position: handle.position.toArray(),
+        rotationEuler: [
+          handle.rotation.x,
+          handle.rotation.y,
+          handle.rotation.z,
+        ],
+        scale: handle.scale.toArray(),
+      };
+    }
+    gizmo.addEventListener("dragging-changed", ({ value }) => {
+      controls.enabled = !value;
+    });
+    gizmo.addEventListener("mouseDown", () => {
+      draggedSlot = props.current.placement?.gizmo?.slot;
+      moved = false;
+      dragStart = handleTransform();
+    });
+    gizmo.addEventListener("objectChange", () => {
+      const edit = props.current.placement?.gizmo;
+      const value = handleTransform();
+      if (
+        edit &&
+        edit.slot === draggedSlot &&
+        value.scale.every((axis) => axis > 0)
+      ) {
+        moved = true;
+        edit.change(value);
+      }
+    });
+    gizmo.addEventListener("mouseUp", () => {
+      const edit = props.current.placement?.gizmo;
+      const value = handleTransform();
+      if (
+        moved &&
+        edit &&
+        edit.slot === draggedSlot &&
+        value.scale.every((axis) => axis > 0)
+      )
+        edit.commit(value);
+      draggedSlot = undefined;
+      dragStart = undefined;
+    });
+    const cancelDrag = () => {
+      if (!gizmo.dragging) return;
+      const edit = props.current.placement?.gizmo;
+      if (edit && edit.slot === draggedSlot && dragStart)
+        edit.change(dragStart);
+      moved = false;
+      gizmo.pointerUp(null);
+    };
+    renderer.domElement.addEventListener("pointercancel", cancelDrag);
+    renderer.domElement.addEventListener("lostpointercapture", cancelDrag);
     const key = crypto.randomUUID();
     controls.addEventListener("change", () => {
       if (!syncing) {
@@ -115,8 +215,40 @@ export function Viewer({
           disposeModel(g.scene);
           return;
         }
+        setLoading(false);
         model = g.scene;
         scene.add(model);
+        const roots = props.current.placement?.roots;
+        if (roots)
+          for (const node of [...model.children]) {
+            const index = g.parser.associations.get(node)?.nodes;
+            const slot =
+              index === undefined
+                ? undefined
+                : g.parser.json.nodes[index]?.name;
+            if (typeof slot !== "string" || !Object.hasOwn(roots, slot))
+              continue;
+            const wrapper = new THREE.Group();
+            wrapper.matrixAutoUpdate = false;
+            model.add(wrapper);
+            wrapper.add(node);
+            wrappers.set(slot, {
+              root: wrapper,
+              inverse: transformMatrix(roots[slot]).invert(),
+            });
+          }
+        if (roots) {
+          const bounds = new Map<string, THREE.Box3>();
+          for (const [slot, { root, inverse }] of wrappers) {
+            root.matrix.copy(inverse);
+            model.updateMatrixWorld(true);
+            const box = new THREE.Box3().setFromObject(root, true);
+            root.matrix.identity();
+            model.updateMatrixWorld(true);
+            if (!box.isEmpty()) bounds.set(slot, box);
+          }
+          props.current.placement?.onBounds?.(bounds);
+        }
         mixer = new THREE.AnimationMixer(model);
         clips = g.animations;
         model.traverse((o: any) => {
@@ -135,7 +267,9 @@ export function Viewer({
         }
       },
       undefined,
-      (e) => setError(String((e as Error).message)),
+      (e) => {
+        if (!disposed) setError(String((e as Error).message));
+      },
     );
     const observer = new ResizeObserver(() => {
       const width = element.clientWidth,
@@ -209,6 +343,26 @@ export function Viewer({
         if (selected) mixer.clipAction(selected).reset();
         mixer.setTime(time.current);
       }
+      const placement = props.current.placement;
+      if (placement) {
+        for (const [slot, { root, inverse }] of wrappers) {
+          const transform = placement.transforms[slot];
+          if (!transform) continue;
+          root.matrix.copy(transformMatrix(transform).multiply(inverse));
+          root.matrixWorldNeedsUpdate = true;
+        }
+      }
+      const edit = placement?.gizmo;
+      if (edit && wrappers.has(edit.slot)) {
+        const transform = placement.transforms[edit.slot];
+        if (!gizmo.dragging && transform) {
+          handle.position.fromArray(transform.position);
+          handle.rotation.set(...transform.rotationEuler, "XYZ");
+          handle.scale.fromArray(transform.scale);
+          gizmo.setMode(edit.mode);
+          if (gizmo.object !== handle) gizmo.attach(handle);
+        }
+      } else if (!gizmo.dragging && gizmo.object) gizmo.detach();
       marker.visible = false;
       const pin = props.current.focusPin;
       if (
@@ -236,6 +390,9 @@ export function Viewer({
       disposed = true;
       observer.disconnect();
       controls.dispose();
+      renderer.domElement.removeEventListener("pointercancel", cancelDrag);
+      renderer.domElement.removeEventListener("lostpointercapture", cancelDrag);
+      gizmo.dispose();
       renderer.setAnimationLoop(null);
       mixer?.stopAllAction();
       if (model) {
@@ -254,6 +411,11 @@ export function Viewer({
   }, [url]);
   return (
     <div className="viewport" ref={host}>
+      {loading && loadingText && !error && (
+        <div className="loading" role="status">
+          {loadingText}
+        </div>
+      )}
       {error && (
         <div className="viewer-error" role="alert">
           {error}

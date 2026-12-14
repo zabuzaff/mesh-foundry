@@ -1565,3 +1565,211 @@ textarea:focus {
 .revision-actions .revision-next:hover:not(:disabled) {
   background: var(--control-hover);
 }
+
+.shared-revisions {
+  margin-top: 30px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.shared-revision {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.shared-revision + .shared-revision {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.shared-revision p,
+.shared-revision ul {
+  margin: 0;
+  color: var(--muted);
+}
+.shared-revision strong {
+  color: var(--text);
+}
+.shared-revision-pins span {
+  display: block;
+}
+.shared-revision ul {
+  padding: 0;
+  list-style: none;
+}
+.shared-revision li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.development-status {
+  margin: 0 0 12px;
+  color: var(--soft);
+  font-size: 11px;
+}
+
+.nav-tabs {
+  flex-wrap: wrap;
+}
+.composition-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.composition-heading h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.composition-heading .studio-select {
+  max-width: 100%;
+  min-width: 0;
+}
+.composition-stage {
+  margin-bottom: 14px;
+}
+.composition-stage-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  min-height: 100%;
+  padding: 42px 20px 24px;
+  text-align: center;
+}
+.composition-stage-empty p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.composition-empty {
+  grid-column: 2 / -1;
+}
+.composition-inspector {
+  overflow-wrap: anywhere;
+}
+.composition-facts {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+.composition-facts dt,
+.composition-inspector li > span {
+  color: var(--muted);
+}
+.composition-facts dd {
+  margin: 0 0 8px;
+}
+.composition-inspector-section {
+  border-top: 1px solid var(--line);
+  margin-top: 22px;
+  padding-top: 19px;
+}
+.composition-inspector ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.composition-inspector li {
+  display: grid;
+  gap: 4px;
+  padding-block: 8px;
+}
+.composition-inspector li + li {
+  border-top: 1px solid var(--line);
+}
+.composition-inspector code {
+  color: var(--soft);
+  font-size: 11px;
+}
+
+.composition-history {
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+
+.composition-history .studio-select {
+  max-width: 100%;
+}
+
+.composition-history a {
+  color: var(--accent);
+}
+
+.composition-bake-action {
+  margin-bottom: 20px;
+}
+
+.placement-editor {
+  margin-bottom: 24px;
+}
+
+.placement-editor form,
+.placement-modes,
+.placement-axes {
+  display: flex;
+  gap: 8px;
+}
+
+.placement-editor form {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.placement-modes {
+  margin-block: 8px 12px;
+}
+
+.placement-modes button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.placement-editor fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.placement-axes label,
+.placement-note {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  flex: 1;
+}
+
+.placement-editor input {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  color-scheme: dark;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 8px;
+  caret-color: var(--accent);
+}
+
+.placement-editor input::placeholder {
+  color: var(--soft);
+}
+
+.placement-basis {
+  display: block;
+  color: var(--soft);
+}
+
+.placement-patch {
+  display: inline-block;
+  margin-bottom: 24px;
+  color: var(--accent);
+}

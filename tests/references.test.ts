@@ -208,7 +208,11 @@ function destinationStub(
   refs.cli = async (_target, args) => {
     if (args[0] === "asset") {
       await onImport();
-      return { id: "asset_test" };
+      assert.equal(
+        JSON.parse(await readFile(args[3], "utf8")).kind,
+        "project-image",
+      );
+      return { id: "asset_test", kind: "project-image" };
     }
     if (args[1] === "read")
       return {
