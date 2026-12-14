@@ -31,11 +31,13 @@ export function Compositions({
   busy,
   onPlace,
   onCopyBake,
+  onBrowse,
 }: {
   project?: Project;
   composition?: Composition;
   busy: boolean;
   onCopyBake?: (head?: CompositionRevision) => void;
+  onBrowse: () => void;
   onPlace: (action: {
     type: "composition.place";
     compositionId: string;
@@ -69,16 +71,75 @@ export function Compositions({
   if (!project || !composition) {
     return (
       <main className="composition-empty">
-        <div className="empty">
+        <div className="empty glass">
+          <svg
+            className="composition-art"
+            viewBox="0 0 220 120"
+            fill="none"
+            aria-hidden="true"
+          >
+            <ellipse
+              cx="110"
+              cy="96"
+              rx="96"
+              ry="18"
+              fill="rgb(255 217 160 / 14%)"
+            />
+            <g stroke="rgb(255 255 255 / 22%)" strokeDasharray="4 5">
+              <path d="M30 96h160M110 78v36" />
+            </g>
+            <path
+              d="M52 92V58l18-8 18 8v34l-18 8z"
+              fill="rgb(171 188 255 / 30%)"
+              stroke="#abbcff"
+            />
+            <path d="M52 58l18 8 18-8M70 66v34" stroke="#abbcff" />
+            <rect
+              x="104"
+              y="44"
+              width="14"
+              height="48"
+              rx="7"
+              fill="rgb(247 246 243 / 70%)"
+            />
+            <circle cx="111" cy="36" r="8" fill="rgb(247 246 243 / 70%)" />
+            <path
+              d="M138 92V70l22-10 22 10v22l-22 10z"
+              fill="rgb(143 230 196 / 26%)"
+              stroke="#8fe6c4"
+            />
+            <path
+              d="M86 40c18-22 40-22 60-6"
+              stroke="#ffd59a"
+              strokeDasharray="3 5"
+              strokeWidth="1.6"
+            />
+          </svg>
           <h1>No compositions yet</h1>
           <p>
-            {project
-              ? "Game clips baked with pinned assets will appear here."
-              : "Choose a project to see its baked game clips."}
+            A composition puts accepted assets on one stage and bakes a game
+            clip from them. Each placed asset stays pinned to its exact
+            revision.
           </p>
-          {onCopyBake && (
-            <button onClick={() => onCopyBake()}>Copy game bake prompt</button>
-          )}
+          <ol>
+            <li>
+              Accept the assets you want to place. Only accepted revisions can
+              be pinned.
+            </li>
+            <li>Copy the bake prompt and paste it into Codex.</li>
+            <li>
+              The baked clip lands here for placement review and clearance
+              checks.
+            </li>
+          </ol>
+          <div className="composition-empty-actions">
+            {onCopyBake && (
+              <button className="primary" onClick={() => onCopyBake()}>
+                Copy game bake prompt
+              </button>
+            )}
+            <button onClick={onBrowse}>Browse accepted assets</button>
+          </div>
           {hasHistory && (
             <button onClick={() => setShowHistory(true)}>
               View study history

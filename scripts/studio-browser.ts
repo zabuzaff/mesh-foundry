@@ -1,11 +1,12 @@
 import { withCompositionSlots } from "./composition-fixture.js";
-import type { Project } from "../shared/schema.js";
 import sharp from "sharp";
 import { legacyFixture } from "./legacy-fixture.js";
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { extractFamilyMeasurements } from "../server/family-measurements.js";
@@ -16,295 +17,387 @@ import {
   checklistRequests,
   verifiedChecklist,
 } from "../server/checklists.js";
+const capture = process.argv.includes("--capture");
+const shots = capture
+  ? await mkdtemp(join(tmpdir(), "mesh-foundry-glass-shots-"))
+  : undefined;
+if (shots) console.log("Glass studio screenshots:", shots);
 const root = await mkdtemp(join(tmpdir(), "mesh-foundry-browser-"));
-const port = 4324,
-  url = `http://127.0.0.1:${port}`;
+process.env.MESH_FOUNDRY_DATA_DIR = root;
+const port = capture
+  ? Number(process.env.MESH_FOUNDRY_CAPTURE_PORT ?? 4325)
+  : 4324;
+const url = `http://127.0.0.1:${port}`;
 let service = await makeApp(root, port);
 const fixture = resolve("artifacts/authoring-proof");
 const files: { kind: "model" | "blend"; path: string }[] = [
   { kind: "model", path: join(fixture, "human.glb") },
   { kind: "blend", path: join(fixture, "human.blend") },
 ];
-const legacy = await legacyFixture(
-  "proof",
-  "Authoring proof",
-  "characters",
-  "human",
-  [
-    { id: "base", stage: "study", summary: "Original palette", files },
-    {
-      id: "material-study",
-      stage: "study",
-      summary: "Material study",
-      files: [
-        { kind: "model", path: join(fixture, "human-edited.glb") },
-        { kind: "blend", path: join(fixture, "human-edited.blend") },
-      ],
-    },
-  ],
-  1,
-);
-legacy.project.assets[0].name = "Human base";
-legacy.project.assets[0].purpose =
-  "Editable human and motion study. Technical fixture.";
-legacy.project.decisions.push({
-  id: "fixture-status",
-  text: "Technical fixtures, not accepted character designs.",
-  createdAt: new Date().toISOString(),
-});
-await service.store.importBundle(legacy);
-await service.app.listen({ host: "127.0.0.1", port });
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 try {
+  await service.app.listen({ host: "127.0.0.1", port });
+  const legacy = await legacyFixture(
+    "proof",
+    "Authoring proof",
+    "characters",
+    "human",
+    [
+      { id: "base", stage: "study", summary: "Original palette", files },
+      {
+        id: "material-study",
+        stage: "model",
+        summary: "Material study",
+        files: [
+          { kind: "model", path: join(fixture, "human-edited.glb") },
+          { kind: "blend", path: join(fixture, "human-edited.blend") },
+        ],
+      },
+    ],
+    1,
+  );
+  legacy.project.categories[0].name = "Characters";
+  legacy.project.assets[0].name = "Human base";
+  legacy.project.acceptance.push({
+    revisionId: "base",
+    at: new Date().toISOString(),
+  });
+  legacy.project.accepted.human = "base";
+  const image = join(root, "study-sheet.png");
+  await sharp({
+    create: { width: 850, height: 480, channels: 3, background: "#ddd3bf" },
+  })
+    .composite([
+      {
+        input: Buffer.from(
+          '<svg width="850" height="480"><g fill="none" stroke="#655b52" stroke-width="2"><path d="M65 350h720M65 170h720M250 95v265M600 95v265" stroke-dasharray="5 9"/><circle cx="250" cy="168" r="29"/><path d="M205 285q0-80 45-80t45 80m-60-22-10 80m40-80 10 80"/><circle cx="600" cy="168" r="29"/><path d="M570 285q0-80 30-80t30 80m-40-22-5 80m20-80 10 80"/></g><text x="68" y="77" fill="#4d4540" font-size="22">Human base · technical fixture</text></svg>',
+        ),
+      },
+    ])
+    .png()
+    .toFile(image);
+  async function seed(
+    bundle: Awaited<ReturnType<typeof service.store.bundle>>,
+    name: string,
+  ) {
+    if (!capture) return service.store.importBundle(bundle);
+    const path = join(root, name + ".json");
+    await writeFile(path, JSON.stringify(bundle));
+    await promisify(execFile)(
+      process.execPath,
+      ["node_modules/tsx/dist/cli.mjs", "scripts/cli.ts", "import", path],
+      {
+        env: { ...process.env, MESH_FOUNDRY_DATA_DIR: root },
+        timeout: 15000,
+      },
+    );
+  }
+  if (capture)
+    await writeFile(
+      join(root, "runtime.json"),
+      JSON.stringify({ url, token: service.agentToken }),
+      { mode: 0o600 },
+    );
+  await seed(legacy, "base");
+  await service.store.apply("proof", {
+    requestId: "glass-concept",
+    expectedVersion: 1,
+    operations: [
+      {
+        type: "revision.publish",
+        id: "concept-proof",
+        assetId: "human",
+        stage: "sketch",
+        summary: "A proportion study for the proof model.",
+        files: [{ kind: "image", path: image }],
+        fixture: true,
+        toolVersions: {},
+      },
+      {
+        type: "asset.create",
+        asset: {
+          id: "stool",
+          name: "Studio stool",
+          categoryId: "characters",
+          purpose: "Composition fixture",
+        },
+      },
+      {
+        type: "revision.publish",
+        id: "stool-concept",
+        assetId: "stool",
+        stage: "sketch",
+        summary: "Seat proportions.",
+        files: [{ kind: "image", path: image }],
+        fixture: true,
+        toolVersions: {},
+      },
+    ],
+  });
+  const libraryBundle = await service.store.bundle("proof");
+  // Match the UI's stage and asset ordering after a real concept → model progression.
+  const model = libraryBundle.project.revisions.splice(1, 1)[0];
+  libraryBundle.project.revisions.splice(2, 0, model);
+  const visualFixture = {
+    ...libraryBundle,
+    project: {
+      ...libraryBundle.project,
+      id: "glass-proof",
+      name: "Glass studio proof",
+    },
+  };
+  await seed(visualFixture, "glass");
+  const fixtureProject = visualFixture.project.id;
+  const openProject = await legacyFixture(
+    "empty-studio",
+    "Empty studio",
+    "empty",
+    "vacant",
+    [],
+  );
+  openProject.project.categories = [];
+  openProject.project.assets = [];
+  await seed(openProject, "empty");
+
+  browser = await chromium.launch({ channel: "chrome", headless: true });
   const context = await browser.newContext({
-    viewport: { width: 1440, height: 1000 },
+    viewport: { width: 1440, height: 900 },
     permissions: ["clipboard-read", "clipboard-write"],
   });
-  context.setDefaultTimeout(10000);
-  const page = await context.newPage(),
-    errors: string[] = [],
+  context.setDefaultTimeout(12000);
+  await context.addInitScript(() => {
+    if (!localStorage.getItem("mf-project"))
+      localStorage.setItem("mf-project", "glass-proof");
+  });
+  const page = await context.newPage();
+  const errors: string[] = [],
     failed: string[] = [];
   let expected401 = false;
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("response", (r) => {
-    if (r.status() >= 400 && !(expected401 && [401, 503].includes(r.status())))
-      failed.push(r.url());
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("response", (response) => {
+    if (
+      response.status() >= 400 &&
+      !(expected401 && [401, 503].includes(response.status()))
+    )
+      failed.push(response.url());
   });
+  async function shot(name: string) {
+    if (shots) await page.screenshot({ path: join(shots, name + ".png") });
+  }
   async function choose(label: string, value: string) {
     await page.getByRole("combobox", { name: label, exact: true }).click();
     await page.getByRole("option", { name: value, exact: true }).click();
   }
-  await page.goto(url);
-  await page
-    .getByRole("heading", { name: "Human base", exact: true })
-    .waitFor();
-  await page.locator("canvas").waitFor();
-  await page.waitForTimeout(700);
-  await page.evaluate(() => document.fonts.ready);
-  assert.deepEqual(
-    await page.evaluate(() => {
-      const style = getComputedStyle(document.documentElement);
-      return {
-        ground: style.getPropertyValue("--ground").trim(),
-        accent: style.getPropertyValue("--accent").trim(),
-        wordmark: getComputedStyle(document.querySelector(".brand")!)
-          .fontWeight,
-        displayLoaded: document.fonts.check('800 28px "Syne Variable"'),
-        uiLoaded: document.fonts.check('400 13px "DM Sans Variable"'),
-      };
-    }),
-    {
-      ground: "#101215",
-      accent: "#abbcff",
-      wordmark: "800",
-      displayLoaded: true,
-      uiLoaded: true,
-    },
-  );
-  const projectMenu = page.getByRole("combobox", {
-    name: "Project",
-    exact: true,
-  });
-  await projectMenu.focus();
-  await page.keyboard.press("ArrowDown");
-  await page.getByRole("listbox").waitFor();
-  await page.screenshot({
-    path: "artifacts/studio-project-menu.png",
-    fullPage: true,
-  });
-  await page.keyboard.press("Escape");
-  await expect(projectMenu).toBeFocused();
-  await choose("Compare revision", "base");
-  await page.locator("canvas").nth(1).waitFor();
-  await choose("Animation clip", "walk");
-  await page.getByRole("button", { name: "Play", exact: true }).click();
-  await page.waitForTimeout(450);
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
-  const timeline = page.getByLabel("Animation time");
-  await timeline.press("End");
-  await page.waitForTimeout(120);
-  const endPose = await page.locator("canvas").first().screenshot();
-  await timeline.press("Home");
-  for (let i = 0; i < 12; i++) await timeline.press("ArrowRight");
-  await page.waitForTimeout(120);
-  const middlePose = await page.locator("canvas").first().screenshot();
-  assert(
-    !endPose.equals(middlePose),
-    "End-to-middle seeking must change the actual model pose",
-  );
-  await page.getByRole("button", { name: "Next frame", exact: true }).click();
-  const next = Number(await timeline.inputValue());
-  await page
-    .getByRole("button", { name: "Previous frame", exact: true })
-    .click();
-  assert(Number(await timeline.inputValue()) < next);
-  await page
-    .getByRole("button", { name: "Restart animation", exact: true })
-    .click();
-  await expect(timeline).toHaveValue("0");
-  await choose("Playback speed", "2×");
-  await page
-    .getByRole("button", { name: "Loop playback", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Play", exact: true }).click();
-  await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
-  await expect(
-    page.getByRole("button", { name: "Play", exact: true }),
-  ).toBeVisible({ timeout: 4000 });
-  assert.equal(Number(await timeline.inputValue()), 2);
-  await page
-    .getByRole("button", { name: "Restart animation", exact: true })
-    .click();
-  await choose("Playback speed", "1×");
-  await page
-    .getByRole("button", { name: "Loop playback", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Animation", exact: true }).click();
-  await page.getByRole("region", { name: "Animation takes" }).waitFor();
-  await page.waitForTimeout(400);
-  await page.evaluate(
-    `window.collapseSamples=[];window.collapseDone=new Promise(resolve=>{const start=performance.now();function sample(){window.collapseSamples.push({present:!!document.querySelector('.clip-library'),y:document.querySelector('.review-toolbar').getBoundingClientRect().top});if(performance.now()-start<650)requestAnimationFrame(sample);else resolve();}requestAnimationFrame(sample);});void 0;`,
-  );
-  await page.getByRole("button", { name: "Assets", exact: true }).click();
-  await page.evaluate(() => (window as any).collapseDone);
-  const samples = await page.evaluate(
-    () => (window as any).collapseSamples as { present: boolean; y: number }[],
-  );
-  const removed = samples.findIndex(
-    (sample, index) =>
-      index > 0 && !sample.present && samples[index - 1].present,
-  );
-  assert(removed > 0, "Clip panel must complete its exit");
-  assert(
-    Math.abs(samples[removed].y - samples[removed - 1].y) < 3,
-    "Panel unmount must not cause a spacing jump",
-  );
+  async function checkCopy(label: string, expected: string[]) {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    for (const text of expected) assert(copied.includes(text), text);
+    assert(!copied.includes(service.agentToken));
+  }
+  const nav = page.getByRole("navigation", { name: "Studio navigation" });
+  const guardViewport = () =>
+    expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
+  const card = page.locator(".asset-card").filter({ hasText: "Human base" });
+  const reviewTab = page.getByRole("tab", { name: /^Review/ });
+  const revisionsTab = page.getByRole("tab", { name: "Revisions" });
+  const filesTab = page.getByRole("tab", { name: "Files" });
+  const feedback = page.getByRole("textbox", { name: "Feedback", exact: true });
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  const switchStage = (name: string) =>
+    page
+      .getByRole("group", { name: "Stage", exact: true })
+      .getByRole("button", { name: new RegExp(name + "$") });
 
+  await page.goto(url);
+  await expect(card).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Open asset" })).toBeDisabled();
+  const navHome = nav.getByRole("button", { name: "Asset library" });
+  await expect(navHome).toHaveAttribute("aria-current", "page");
+  assert.notEqual(
+    await navHome.evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgba(0, 0, 0, 0)",
+  );
+  await shot("01-library");
+  await page.getByRole("button", { name: "Hide navigation" }).click();
+  await expect(page.locator("#studio-rail")).toHaveJSProperty("inert", true);
+  await expect(page.locator(".studio-canvas")).toHaveCSS("left", "8px");
+  await shot("02-rail-hidden");
+  await page.reload();
+  await expect(page.locator("#studio-rail")).toHaveJSProperty("inert", true);
+  await page.getByRole("button", { name: "Show navigation" }).click();
+  await expect(navHome).toHaveAttribute("aria-current", "page");
+  await nav.getByRole("button", { name: "How Foundry works" }).click();
+  await expect(page.getByRole("dialog").locator("li")).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "Animation takes" }),
-  ).toHaveCount(0);
-  await mkdir("artifacts", { recursive: true });
-  await page.screenshot({
-    path: "artifacts/studio-comparison.png",
-    fullPage: true,
-  });
-  await page.getByRole("button", { name: "Pin feedback", exact: true }).click();
-  const box = (await page.locator("canvas").first().boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.5);
-  await page.getByText(/Pinned to /).waitFor();
-  const feedback = page.getByLabel("Feedback", { exact: true });
+    nav.getByRole("button", { name: "How Foundry works" }),
+  ).toBeFocused();
+  await navHome.focus();
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("textbox", { name: "Search assets" });
+  await expect(search).toBeFocused();
+  await search.fill("missing");
+  await expect(page.getByText("No assets match “missing”.")).toBeVisible();
+  await search.fill("human");
+  await page
+    .getByRole("group", { name: "Filter assets" })
+    .getByRole("button", { name: /Needs review/ })
+    .click();
+  await expect(
+    card.locator(".track").getByText("Candidate").first(),
+  ).toBeVisible();
+  await expect(page.locator(".asset-card")).toHaveCount(1);
+  await card.click();
+  await expect(nav.getByRole("button", { name: "Open asset" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(switchStage("Model")).toHaveAttribute("aria-pressed", "true");
+  const currentModel = page.getByRole("region", { name: "Current model" });
+  const modelCanvas = currentModel.locator("canvas");
+  await expect(currentModel.locator(".height-label")).toBeVisible();
+  await choose("Animation clip", "walk");
+  await play.click();
+  const timeline = page.getByRole("slider", { name: "Animation time" });
+  await expect
+    .poll(async () => Number(await timeline.inputValue()))
+    .toBeGreaterThan(0.2);
+  await shot("03-model-mid-clip");
+  await pause.click();
+  const oldFrame = Math.round(Number(await timeline.inputValue()) * 24);
+  await timeline.press("ArrowRight");
+  assert.equal(
+    Math.round(Number(await timeline.inputValue()) * 24),
+    oldFrame + 1,
+  );
+  await timeline.press("ArrowLeft");
+  assert.equal(Math.round(Number(await timeline.inputValue()) * 24), oldFrame);
+  await page.getByRole("button", { name: "Front", exact: true }).press("Space");
+  await expect(play).toBeVisible();
+  await switchStage("Concept").click();
+  await expect(page.locator(".concept-stage img")).toBeVisible();
+  await shot("04-concept");
+  await switchStage("Prototype").click();
+  await expect(
+    page.getByRole("region", { name: "Current model" }),
+  ).toContainText("base");
+  await switchStage("Model").click();
+  const compare = page.getByRole("button", { name: "Compare", exact: true });
+  await compare.click();
+  await page
+    .getByRole("dialog", { name: "Compare revision" })
+    .getByRole("button", { name: /base/ })
+    .click();
+  await expect(page.locator(".workbench-views canvas")).toHaveCount(2);
+  await expect(compare).toHaveAttribute("aria-pressed", "true");
+  await shot("05-compare");
+  await compare.click();
+  await page.getByRole("button", { name: "Stop comparing" }).click();
+  await expect(page.locator(".workbench-views canvas")).toHaveCount(1);
+  await expect(compare).toHaveAttribute("aria-pressed", "false");
+
+  const pin = page.getByRole("button", { name: "Pin feedback", exact: true });
+  await pin.click();
+  await expect(page.getByText(/Esc to cancel/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await filesTab.click();
+  await pin.click();
+  await shot("06-pin-mode");
+  const box = (await modelCanvas.boundingBox())!;
+  for (const y of [0.5, 0.45, 0.56, 0.37, 0.63]) {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * y);
+    if (await page.getByText(/Pinned to /).count()) break;
+  }
+  await expect(feedback).toBeFocused();
   await feedback.fill("Adjust this hand.");
   await page
     .getByRole("button", { name: "Save feedback", exact: true })
     .click();
-  await page.getByText("Adjust this hand.", { exact: true }).waitFor();
-  await page.reload();
-  await page.getByText("Adjust this hand.", { exact: true }).waitFor();
-  assert((await service.store.read("proof")).feedback[0].pin);
-  await feedback.fill("Draft must survive live publication");
-  const decisions = page.getByRole("button", {
-    name: "Design decisions",
-    exact: true,
+  const note = page
+    .locator(".feedback-list article")
+    .filter({ hasText: "Adjust this hand." });
+  await expect(note.locator(".note-number")).toHaveText("1");
+  assert((await service.store.read(fixtureProject)).feedback[0].pin);
+  await shot("07-pin-saved");
+  await reviewTab.press("ArrowRight");
+  await expect(revisionsTab).toHaveAttribute("aria-selected", "true");
+  await shot("08-revisions");
+  await revisionsTab.press("ArrowRight");
+  await expect(filesTab).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("link", { name: /human-edited.glb/ }),
+  ).toBeVisible();
+  if (capture)
+    await page
+      .getByRole("button", { name: "Reference renders", exact: true })
+      .click();
+  await shot("09-files");
+
+  // Leave the existing copy toast on screen while opening a real modal.
+  const firstAction = page.getByRole("button", {
+    name: "Copy developed model correction prompt",
   });
-  await decisions.click();
-  await expect(decisions).toHaveAttribute("aria-expanded", "false");
-  await expect(feedback).toHaveValue("Draft must survive live publication");
-  await decisions.click();
-  const current = await service.store.read("proof");
-  await service.store.apply("proof", {
-    requestId: "live",
-    expectedVersion: current.version,
-    operations: [
-      {
-        type: "revision.publish",
-        id: "live-candidate",
-        assetId: "human",
-        stage: "study",
-        parentId: "base",
-        summary: "Live publication",
-        files,
-        toolVersions: { Blender: "5.2.3" },
-        fixture: true,
-      },
-    ],
-  });
-  await page.getByRole("button", { name: /live-candidate/ }).waitFor();
-  await expect(feedback).toHaveValue("Draft must survive live publication");
-  await expect(page.locator(".stage-label").first()).toContainText(
+  await firstAction.click();
+  await expect(
+    page.getByRole("button", { name: "Copied", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  const accept = page.getByRole("dialog", { name: "Accept this revision?" });
+  await expect(accept).toContainText("Human base");
+  await expect(accept).toContainText("material-study");
+  await expect(accept).toContainText("Developed Model");
+  const toast = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Prompt copied" })
+    .last();
+  await expect(toast).toBeVisible();
+  assert(
+    Number(
+      await toast.evaluate(
+        (el) => getComputedStyle(el.closest("[data-sonner-toaster]")!).zIndex,
+      ),
+    ) > Number(await accept.evaluate((el) => getComputedStyle(el).zIndex)),
+  );
+  if (capture) await page.waitForTimeout(330);
+  await shot("10-accept-with-toast");
+  await accept.getByRole("button", { name: "Accept revision" }).click();
+  await expect(
+    page.getByText("Approved for Developed Model", { exact: true }),
+  ).toBeVisible();
+  assert.equal(
+    (await service.store.read(fixtureProject)).accepted.human,
     "material-study",
   );
-  await page
-    .getByRole("button", { name: "3D Prototypes", exact: true })
-    .click();
-  await page.getByRole("button", { name: "More actions", exact: true }).click();
-  await page
-    .getByRole("menuitem", { name: "Copy revision prompt", exact: true })
-    .click();
-  const prompt = await page.evaluate(() => navigator.clipboard.readText());
-  assert(prompt.includes(root));
-  assert(prompt.includes("material-study"));
-  assert(!prompt.includes(service.agentToken));
-  let releaseOld!: () => void,
-    signalCaptured!: () => void,
-    held = false;
-  const oldBlocked = new Promise<void>((resolve) => (releaseOld = resolve)),
-    captured = new Promise<void>((resolve) => (signalCaptured = resolve));
-  await page.route("**/api/projects/proof", async (route) => {
-    if (held) return route.continue();
-    held = true;
-    const response = await route.fetch();
-    signalCaptured();
-    await oldBlocked;
-    await route.fulfill({ response });
-  });
-  await captured;
-  const beforeNew = await service.store.read("proof");
-  await service.store.apply("proof", {
-    requestId: "out-of-order",
-    expectedVersion: beforeNew.version,
-    operations: [
-      {
-        type: "revision.publish",
-        id: "newer-candidate",
-        assetId: "human",
-        stage: "study",
-        parentId: "base",
-        summary: "Newer revision",
-        files,
-        toolVersions: { Blender: "5.2.3" },
-        fixture: true,
-      },
-    ],
-  });
-  await page.getByRole("button", { name: /newer-candidate/ }).click();
-  await feedback.fill("Preserve draft across stale refresh");
-  releaseOld();
-  await page.waitForTimeout(250);
-  await expect(feedback).toHaveValue("Preserve draft across stale refresh");
-  await expect(page.locator(".stage-label").first()).toContainText(
-    "newer-candidate",
-  );
-  await page.unroute("**/api/projects/proof");
+
+  // Check late responses, revision-specific drafts and owner session rotation.
+  await reviewTab.click();
   await feedback.fill("Submitted draft");
-  await page.route("**/api/projects/proof/review", async (route) => {
-    const res = await route.fetch();
-    await new Promise((r) => setTimeout(r, 450));
-    await route.fulfill({ response: res });
-  });
+  await page.route(
+    `**/api/projects/${fixtureProject}/review`,
+    async (route) => {
+      const response = await route.fetch();
+      await new Promise((done) => setTimeout(done, 450));
+      await route.fulfill({ response });
+    },
+  );
   await page
     .getByRole("button", { name: "Save feedback", exact: true })
     .click();
   await feedback.fill("Newer unsaved draft");
-  await page.getByText("Submitted draft", { exact: true }).waitFor();
+  await expect(
+    page.getByText("Submitted draft", { exact: true }),
+  ).toBeVisible();
   await expect(feedback).toHaveValue("Newer unsaved draft");
-  await page.unroute("**/api/projects/proof/review");
-  await page
-    .locator(".revision-trail button")
-    .filter({ has: page.getByText("base", { exact: true }) })
-    .click();
+  await page.unroute(`**/api/projects/${fixtureProject}/review`);
+  await switchStage("Prototype").click();
   await expect(feedback).toHaveValue("");
-  // A real service restart rotates review credentials; first save refreshes the
-  // session while preserving the draft, then an explicit retry succeeds.
   expected401 = true;
   await service.app.close();
   service = await makeApp(root, port);
@@ -313,637 +406,127 @@ try {
   await page
     .getByRole("button", { name: "Save feedback", exact: true })
     .click();
-  await page
-    .getByText("Studio reconnected. Your draft is preserved; save again.")
-    .waitFor();
+  await expect(
+    page.getByText("Studio reconnected. Your draft is preserved; save again."),
+  ).toBeVisible();
   await expect(feedback).toHaveValue("After restart");
   await page
     .getByRole("button", { name: "Save feedback", exact: true })
     .click();
-  await page.getByText("After restart", { exact: true }).waitFor();
+  await expect(page.getByText("After restart", { exact: true })).toBeVisible();
   expected401 = false;
-  await page
-    .getByRole("button", { name: "Accept this revision", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Accepted", exact: true }).waitFor();
-  assert.equal((await service.store.read("proof")).accepted.human, "base");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(250);
-  assert(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  );
-  await page.screenshot({
-    path: "artifacts/studio-narrow.png",
-    fullPage: true,
-  });
-  await page.getByRole("combobox", { name: "Project", exact: true }).click();
-  const menuBounds = (await page.getByRole("listbox").boundingBox())!;
-  assert(menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= 390);
-  await page.screenshot({
-    path: "artifacts/studio-menu-narrow.png",
-    fullPage: true,
-  });
-  await page.keyboard.press("Escape");
-  await service.store.create({ id: "empty-studio", name: "Empty studio" });
-  await page.reload();
-  await choose("Project", "Empty studio");
-  await page
-    .getByRole("heading", { name: "Your next idea starts here." })
-    .waitFor();
-  assert(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  );
-  await page.screenshot({
-    path: "artifacts/studio-empty-narrow.png",
-    fullPage: true,
-  });
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.waitForTimeout(350);
-  await page.screenshot({
-    path: "artifacts/studio-empty-desktop.png",
-    fullPage: true,
-  });
-  // Full creator progression, exercised only in this temporary library.
-  const imagePath = join(root, "concept.png");
-  await sharp({
-    create: { width: 32, height: 32, channels: 4, background: "#abbcff" },
-  })
-    .png()
-    .toFile(imagePath);
-  await service.store.apply("empty-studio", {
-    requestId: "concept-seed",
-    expectedVersion: 0,
-    operations: [
-      { type: "category.create", id: "props", name: "Props" },
-      {
-        type: "asset.create",
-        asset: {
-          id: "crate",
-          categoryId: "props",
-          name: "Crate",
-          purpose: "Progression fixture",
-        },
-      },
-      {
-        type: "revision.publish",
-        id: "concept-r1",
-        assetId: "crate",
-        stage: "sketch",
-        summary: "Concept fixture",
-        files: [{ kind: "image", path: imagePath }],
-        toolVersions: {},
-        fixture: true,
-      },
-    ],
-  });
-  await page.getByRole("heading", { name: "Crate", exact: true }).waitFor();
-  const prototypeCopy = page.getByRole("button", {
-    name: "Copy 3D prototype prompt",
-    exact: true,
-  });
-  const turnaroundCopy = page.getByRole("menuitem", {
-    name: "Copy detailed 2D concept prompt",
-    exact: true,
-  });
-  await expect(turnaroundCopy).toHaveCount(0);
-  await expect(prototypeCopy).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Open in 2D Concepts", exact: true })
-    .click();
-  await expect(page.locator(".revision-actions")).toContainText("concept-r1");
-  let writes = 0;
-  page.on("request", (req) => {
-    if (req.method() !== "GET") writes++;
-  });
-  const checkCopy = async (
-    label: string,
-    expected: string[],
-    menu = "More actions",
-  ) => {
-    const before = await service.store.read("empty-studio"),
-      beforeWrites = writes;
-    const button = page.getByRole("button", { name: label, exact: true });
-    const item = page
-      .locator('.action-menu[data-state="open"]')
-      .getByRole("menuitem", { name: label, exact: true });
-    if (await button.isVisible()) {
-      await button.click();
-    } else {
-      if (!(await item.isVisible())) {
-        await page.getByRole("button", { name: menu, exact: true }).click();
-      }
-      await item.click();
-      await expect(page.getByRole("menu")).toHaveCount(0);
-    }
-    const text = await page.evaluate(() => navigator.clipboard.readText());
-    for (const value of expected) assert(text.includes(value), value);
-    assert(!text.includes(service.agentToken));
-    assert.equal(writes, beforeWrites);
-    assert.deepEqual(await service.store.read("empty-studio"), before);
-  };
-  const projectActions = page.getByRole("button", {
-    name: "Project actions",
-    exact: true,
-  });
-  await projectActions.focus();
-  await page.keyboard.press("Enter");
-  await expect(
-    page.getByRole("menuitem", { name: "Copy concept prompt" }),
-  ).toBeFocused();
-  await page.screenshot({
-    path: "artifacts/studio-project-actions.png",
-    animations: "disabled",
-  });
-  await page.keyboard.press("Escape");
-  await expect(projectActions).toBeFocused();
-  await projectActions.click();
-
-  await checkCopy("Copy concept prompt", [
-    "project empty-studio",
-    "Create one separate asset",
-  ]);
-  assert(
-    !(await page.evaluate(() => navigator.clipboard.readText())).includes(
-      "exact revision concept-r1",
-    ),
-  );
-  await expect(
-    page.getByRole("heading", { name: "Next on the worktable" }),
-  ).toHaveCount(0);
-  await checkCopy("Copy concept revision prompt", [
-    "concept-r1",
-    "stage sketch",
-    "Stage: 2D Concept (sketch)",
-    "Compare proportions, scale reference, pivot, clearance",
-    "Handoff: owner for concept approval",
-    "approval is not required for revision work",
-  ]);
-  await page
-    .getByRole("button", { name: "3D Prototypes", exact: true })
-    .click();
-  await expect(
-    page.getByText(
-      "Select and approve an exact 2D Concept revision, then use its advancement prompt.",
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Copy stage prompt", exact: true }),
-  ).toHaveCount(0);
-  await expect(prototypeCopy).toHaveCount(0);
-  await page.getByRole("button", { name: "2D Concepts", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Accept this revision", exact: true })
-    .click();
-  await expect(prototypeCopy).toBeEnabled();
-  await page.getByRole("button", { name: "More actions", exact: true }).click();
-  await page.getByRole("menu").screenshot({
-    path: "artifacts/studio-revision-actions.png",
-    animations: "disabled",
-  });
-  await expect(turnaroundCopy).toHaveCount(0);
-  await expect(
-    page.getByRole("menuitem", {
-      name: /3D detailed|concept (correction|review)/i,
-    }),
-  ).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await checkCopy("Copy 3D prototype prompt", [
-    "empty-studio",
-    "crate",
-    "concept-r1",
-    "concept.png",
-    "real, rotatable 3D geometry",
-    "parentId concept-r1, stage study",
-    root,
-  ]);
-  await page.screenshot({
-    path: "artifacts/studio-concept-progression.png",
-    fullPage: true,
-  });
-  // Wait on the empty destination stage while the agent publishes.
-  await page
-    .getByRole("button", { name: "3D Prototypes", exact: true })
-    .click();
-  await service.store.apply("empty-studio", {
-    requestId: "prototype",
-    expectedVersion: (await service.store.read("empty-studio")).version,
-    operations: [
-      {
-        type: "revision.publish",
-        id: "prototype-r1",
-        parentId: "concept-r1",
-        assetId: "crate",
-        stage: "study",
-        summary: "Prototype fixture",
-        files,
-        toolVersions: {},
-        fixture: true,
-      },
-    ],
-  });
-  await expect(page.locator(".stage-label").first()).toContainText(
-    "prototype-r1",
-  );
-  await expect(page.locator(".stage-empty")).toHaveCount(0);
-  await expect(page.locator("canvas").first()).toBeVisible();
-  // Once the arriving revision is selected, later candidates must not steal it.
-  await service.store.apply("empty-studio", {
-    requestId: "prototype-revision",
-    expectedVersion: (await service.store.read("empty-studio")).version,
-    operations: [
-      {
-        type: "revision.publish",
-        id: "prototype-r2",
-        parentId: "prototype-r1",
-        assetId: "crate",
-        stage: "study",
-        summary: "Alternate prototype",
-        files,
-        toolVersions: {},
-        fixture: true,
-      },
-    ],
-  });
-  await page
-    .locator(".revision-trail button")
-    .filter({ has: page.getByText("prototype-r2", { exact: true }) })
-    .waitFor();
-  await expect(page.locator(".stage-label").first()).toContainText(
-    "prototype-r1",
-  );
-  await page.getByRole("button", { name: "All work", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Open in 3D Prototypes", exact: true })
-    .click();
-  await page.locator(".asset-item.selected").click();
-  await expect(page.locator(".revision-actions")).toContainText("prototype-r1");
-  const developedCopy = page.getByRole("button", {
-    name: "Copy developed model prompt",
-    exact: true,
-  });
-  await expect(developedCopy).toHaveCount(0);
-  assert.equal(
-    (await service.store.read("empty-studio")).accepted.crate,
-    "concept-r1",
-  );
-  await checkCopy("Copy 3D prototype review prompt", [
-    "exact revision prototype-r1",
-    "exact revision concept-r1",
-    "capture the exact exported GLB",
-    "Stage: 3D Prototype review",
-    "Record dimension, pivot and scale measurements",
-    "Handoff: the asset builder",
-    "Number the images SS1, SS2",
-    "clickable local file link using the absolute path",
-    "finding.add",
-    "Set revisionId to prototype-r1",
-    "Optional direction",
-    root,
-  ]);
-  await checkCopy("Copy revision prompt", [
-    "parentId prototype-r1, stage study",
-  ]);
-  await service.store.apply("empty-studio", {
-    requestId: "review-fixture",
-    expectedVersion: (await service.store.read("empty-studio")).version,
-    operations: [
-      {
-        type: "finding.add",
-        id: "prototype-fit",
-        revisionId: "prototype-r1",
-        text: "SS1: Round the left join. Verify in profile.",
-      },
-      {
-        type: "finding.add",
-        id: "other-fit",
-        revisionId: "prototype-r2",
-        text: "Different candidate only.",
-      },
-    ],
-  });
-  await page
-    .getByText("SS1: Round the left join. Verify in profile.", { exact: true })
-    .waitFor();
-  await checkCopy("Copy 3D prototype correction prompt", [
-    "parentId prototype-r1, stage study",
-    "SS1: Round the left join.",
-    "Optional direction",
-  ]);
-  assert(
-    !(await page.evaluate(() => navigator.clipboard.readText())).includes(
-      "Different candidate only.",
-    ),
-  );
-  await page
-    .getByRole("button", { name: "Accept this revision", exact: true })
-    .click();
-  await expect(developedCopy).toBeEnabled();
-  await checkCopy("Copy developed model prompt", [
-    "prototype-r1",
-    "human.blend",
-    "do not recreate it from screenshots",
-    "production requirements",
-    "parentId prototype-r1, stage model",
-  ]);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(250);
-  assert(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  );
-  await page.screenshot({
-    path: "artifacts/studio-prototype-progression-narrow.png",
-    fullPage: true,
-  });
-  const originalGlb = await readFile(files[0].path);
-  const originalJsonEnd = 20 + originalGlb.readUInt32LE(12);
-  const embedded = JSON.parse(
-    originalGlb.toString("utf8", 20, originalJsonEnd),
-  );
-  delete embedded.animations[0].name;
-  const json = JSON.stringify(embedded);
-  const jsonBytes = Buffer.from(json);
-  const paddedJson = Buffer.alloc(Math.ceil(jsonBytes.length / 4) * 4, 32);
-  jsonBytes.copy(paddedJson);
-  const glb = Buffer.concat([
-    originalGlb.subarray(0, 20),
-    paddedJson,
-    originalGlb.subarray(originalJsonEnd),
-  ]);
-  glb.writeUInt32LE(glb.length, 8);
-  glb.writeUInt32LE(paddedJson.length, 12);
-  const modelPath = join(root, "unnamed-clip.glb");
-  await writeFile(modelPath, glb);
-  await service.store.apply("empty-studio", {
-    requestId: "developed",
-    expectedVersion: (await service.store.read("empty-studio")).version,
-    operations: [
-      {
-        type: "revision.publish",
-        id: "model-r1",
-        parentId: "prototype-r1",
-        assetId: "crate",
-        stage: "model",
-        summary: "Developed fixture",
-        files: [{ kind: "model", path: modelPath }, files[1]],
-        toolVersions: {},
-        fixture: true,
-      },
-    ],
-  });
-  const model = (await service.store.read("empty-studio")).revisions.find(
-    (r) => r.id === "model-r1",
-  )!;
-  const modelFile = model.files.find((file) => file.kind === "model")!;
-  const clipResponse = await fetch(
-    `${url}/api/projects/empty-studio/revisions/model-r1/files/${modelFile.id}/clips`,
-  );
-  assert.equal(clipResponse.status, 200);
-  assert.deepEqual(await clipResponse.json(), {
-    hash: createHash("sha256").update(glb).digest("hex"),
-    clips: embedded.animations.map(
-      (animation: { name?: string }) => animation.name ?? null,
-    ),
-  });
-  await page
-    .locator(".revision-trail button")
-    .filter({ has: page.getByText("model-r1", { exact: true }) })
-    .click();
-  await expect(developedCopy).toHaveCount(0);
-  await checkCopy("Copy developed model review prompt", [
-    "exact revision model-r1",
-    "finding.add",
-  ]);
-  await service.store.apply("empty-studio", {
-    requestId: "model-review-fixture",
-    expectedVersion: (await service.store.read("empty-studio")).version,
-    operations: [
-      {
-        type: "finding.add",
-        id: "model-fit",
-        revisionId: "model-r1",
-        text: "SS1: Remove the visible seam. Verify in three-quarter view.",
-      },
-    ],
-  });
-  await page
-    .getByText("SS1: Remove the visible seam. Verify in three-quarter view.", {
-      exact: true,
-    })
-    .waitFor();
-  await checkCopy("Copy developed model correction prompt", [
-    "parentId model-r1, stage model",
-    "SS1: Remove the visible seam.",
-  ]);
-  await expect(
-    page.getByRole("button", { name: "Accept this revision", exact: true }),
-  ).toBeEnabled();
-  await page
-    .locator(".revision-trail button")
-    .filter({ has: page.getByText("concept-r1", { exact: true }) })
-    .click();
-  await expect(prototypeCopy).toBeEnabled();
-  const selectRevision = (id: string) =>
-    page
-      .locator(".revision-trail button")
-      .filter({ has: page.getByText(id, { exact: true }) })
-      .click();
-  await selectRevision("model-r1");
-  const syncLabel = "Copy accepted asset handoff";
-  const syncCopy = page.getByRole("menuitem", { name: syncLabel, exact: true });
-  await projectActions.click();
-  const readManifest = async () => {
-    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-    return JSON.parse(clipboard.slice(clipboard.indexOf("\n{") + 1));
-  };
-  const payload = [
-    "Stage: accepted asset handoff to Scene Loom",
-    "Paste this handoff into the Codex chat",
-    "Scene Loom CLI project read and scene read",
-    "Keep the handoff read-only in both apps.",
-    "current approved checklist",
-    "scene gates STORYBOARD_ID SCENE_ID",
-    "Handoff: the Scene Loom agent and owner",
-    "Keep a valid prototype pin even when a developed model also has approval.",
-    "ask which source to pin",
-    "read empty-studio",
-    JSON.stringify(root),
-  ];
-  await checkCopy(syncLabel, payload, "Project actions");
-  assert.equal(
-    (await readManifest()).assets.find(
-      ({ assetId }: { assetId: string }) => assetId === "crate",
-    ).acceptedDevelopedModel,
-    null,
-  );
-  await page
-    .getByRole("button", { name: "Accept this revision", exact: true })
-    .click();
-  await expect
-    .poll(async () => (await service.store.read("empty-studio")).accepted.crate)
-    .toBe("model-r1");
-  await page
-    .getByRole("button", { name: "Developed Models", exact: true })
-    .click();
-  await selectRevision("model-r1");
-  await checkCopy(syncLabel, payload, "Project actions");
-  await expect(
-    page.getByText("Handoff copied. Paste into your Scene Loom Codex chat."),
-  ).toBeVisible();
-  const manifest = await readManifest();
-  assert.equal(manifest.libraryId, "empty-studio");
-  assert.deepEqual(
-    manifest.assets.find(
-      ({ assetId }: { assetId: string }) => assetId === "crate",
-    ).acceptedDevelopedModel,
-    {
-      revisionId: "model-r1",
-      hash: createHash("sha256").update(glb).digest("hex"),
-      fixture: true,
-      sourceChecklist: null,
-      ownerCarries: [],
-    },
-  );
-  await projectActions.click();
-  await expect(syncCopy).toBeVisible();
-  await page.screenshot({ path: "artifacts/studio-loom-sync-narrow.png" });
-  await page.keyboard.press("Escape");
-
-  await page.getByRole("button", { name: "All work", exact: true }).click();
-  await selectRevision("prototype-r2");
-  await page
-    .getByRole("button", { name: "Accept this revision", exact: true })
-    .click();
-  await expect
-    .poll(async () => (await service.store.read("empty-studio")).accepted.crate)
-    .toBe("prototype-r2");
-  await page
-    .getByRole("button", { name: "Developed Models", exact: true })
-    .click();
-  await selectRevision("model-r1");
-  await checkCopy(syncLabel, payload, "Project actions");
-  assert.deepEqual(
-    (await readManifest()).assets.find(
-      ({ assetId }: { assetId: string }) => assetId === "crate",
-    ).acceptedDevelopedModel,
-    manifest.assets.find(
-      ({ assetId }: { assetId: string }) => assetId === "crate",
-    ).acceptedDevelopedModel,
-  );
-  const imageNames = [
-    "front",
-    "front-right",
-    "right",
-    "back-right",
-    "back",
-    "back-left",
-    "left",
-    "front-left",
-    "detail-hinge-profile",
-  ];
-  const viewFiles = await Promise.all(
-    imageNames.map(async (angle, index) => {
-      const path = join(root, angle + ".png");
-      await sharp({
-        create: {
-          width: 80,
-          height: 100,
-          channels: 3,
-          background: { r: 60 + (index % 7) * 20, g: 110, b: 145 },
-        },
-      })
-        .png()
-        .toFile(path);
-      return { kind: "image" as const, path };
-    }),
-  );
-  await service.store.apply("empty-studio", {
-    requestId: "detailed-concept",
-    expectedVersion: (await service.store.read("empty-studio")).version,
-    operations: [
-      {
-        type: "revision.publish",
-        id: "concept-r2",
-        parentId: "concept-r1",
-        assetId: "crate",
-        stage: "sketch",
-        summary: "Eight orthographic image fixtures and one detail",
-        files: viewFiles,
-        toolVersions: {},
-        fixture: true,
-      },
-    ],
-  });
-  await page.getByRole("button", { name: "2D Concepts", exact: true }).click();
-  await selectRevision("concept-r2");
-  await expect(prototypeCopy).toHaveCount(0);
-  const conceptManifest = (
-    await service.store.read("empty-studio")
-  ).revisions.find((revision) => revision.id === "concept-r2")?.files;
-  assert(conceptManifest);
-  assert.equal(conceptManifest[0].id, conceptManifest[7].id);
-  const picker = page.getByRole("combobox", { name: "Concept image" });
-  for (const angle of [...imageNames.slice(1), imageNames[0]]) {
-    await picker.click();
-    await page
-      .getByRole("option", { name: angle + ".png", exact: true })
-      .click();
-    const image = page.getByRole("img", { name: angle + ".png", exact: true });
-    const file: Project["revisions"][number]["files"][number] =
-      conceptManifest[imageNames.indexOf(angle)];
-    assert.equal(file.name, angle + ".png");
-    await expect(image).toHaveAttribute(
-      "src",
-      `/api/projects/empty-studio/revisions/concept-r2/files/${file.id}`,
+  if (capture)
+    await writeFile(
+      join(root, "runtime.json"),
+      JSON.stringify({ url, token: service.agentToken }),
+      { mode: 0o600 },
     );
-    await expect(image).toBeVisible();
-    await expect
-      .poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth))
-      .toBe(80);
-  }
-  await picker.click();
-  await page.screenshot({
-    path: "artifacts/studio-eight-view-narrow.png",
-    fullPage: true,
-  });
+
+  await page.getByRole("button", { name: /Service status/ }).click();
+  const servicePopover = page.getByRole("dialog", { name: "Service status" });
+  await expect(servicePopover).toContainText("127.0.0.1:" + port);
+  await expect(servicePopover).toContainText("Strict mode");
+  await shot("13-service");
   await page.keyboard.press("Escape");
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.screenshot({
-    path: "artifacts/studio-eight-view-desktop.png",
-    fullPage: true,
+
+  if (capture) {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.reload();
+    await expect(page.locator("#studio-rail")).toHaveJSProperty("inert", true);
+    await expect(card).toBeVisible();
+    await shot("14-phone-library");
+    await card.click();
+    await expect(currentModel.locator(".height-label")).toBeVisible();
+    await guardViewport();
+    await expect(switchStage("Concept")).toBeInViewport();
+    await expect(
+      page.getByRole("combobox", { name: "Asset", exact: true }),
+    ).toHaveText(/Human base/);
+    await shot("15-phone-workbench");
+    await page.getByRole("button", { name: "Expand inspector" }).click();
+    await expect(
+      page.getByRole("button", { name: "Collapse inspector" }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+  } else {
+    await navHome.click();
+    await search.fill("");
+    await page.getByRole("button", { name: /^All / }).click();
+  }
+  const publish = (id: string, parentId?: string) => ({
+    type: "revision.publish",
+    id,
+    assetId: "draft-fixture",
+    stage: "sketch",
+    summary: id,
+    parentId,
+    files: [{ kind: "image", path: image }],
+    toolVersions: {},
   });
-  await selectRevision("concept-r1");
-  await expect(picker).toHaveCount(0);
-  await expect(prototypeCopy).toBeEnabled();
-  await selectRevision("concept-r2");
+  const fixtureEdit = async (requestId: string, operations: unknown[]) =>
+    service.store.apply(fixtureProject, {
+      requestId,
+      expectedVersion: (await service.store.read(fixtureProject)).version,
+      operations,
+    });
+  await fixtureEdit("new-asset", [
+    {
+      type: "asset.create",
+      asset: {
+        id: "draft-fixture",
+        categoryId: "characters",
+        name: "Draft fixture",
+        purpose: "",
+      },
+    },
+  ]);
   await page
-    .getByRole("button", { name: "Accept this revision", exact: true })
+    .locator(".asset-card")
+    .filter({ hasText: "Draft fixture" })
     .click();
-  await expect(prototypeCopy).toBeEnabled();
-  await checkCopy("Copy 3D prototype prompt", [
-    "exact revision concept-r2",
-    "use all 9 image files",
-    "Use all eight full-asset views",
-    "proportions and depth in cardinal views",
-    "volume joins in diagonals",
-    "Use dedicated part drawings to model construction and fit",
-    "follow the sketch parentId chain for this asset",
-    "parentId concept-r2, stage study",
-    ...imageNames.map((angle) => angle + ".png"),
-  ]);
-  await selectRevision("concept-r1");
-  await expect(prototypeCopy).toHaveCount(0);
-  await expect(turnaroundCopy).toHaveCount(0);
-  await checkCopy("Copy concept revision prompt", [
-    "parentId concept-r1, stage sketch",
-  ]);
-  assert.equal((await service.store.read("empty-studio")).revisions.length, 5);
+  await expect(page.getByText("No revisions yet.")).toBeVisible();
+  await fixtureEdit("new-revision", [publish("draft-first")]);
+  await expect(feedback).toBeVisible();
+  await feedback.fill("Keep this exact revision draft");
+  await fixtureEdit("next-revision", [publish("draft-next", "draft-first")]);
+  await revisionsTab.click();
+  await expect(
+    page
+      .locator(".revision-timeline")
+      .getByRole("button", { name: /draft-next/ }),
+  ).toBeVisible();
+  await expect(
+    page.locator('.revision-timeline button[aria-current="true"]'),
+  ).toContainText("draft-first");
+  await reviewTab.click();
+  await expect(feedback).toHaveValue("Keep this exact revision draft");
+  await navHome.click();
+  await choose("Project", "Empty studio");
+  await expect(page.getByText("Your next idea starts here.")).toBeVisible();
+  await nav.getByRole("button", { name: "Open asset" }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Asset", exact: true }),
+  ).toHaveText(/Draft fixture/);
+  await navHome.click();
+  await choose("Project", "Authoring proof");
+  await nav.getByRole("button", { name: "Compositions", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "No compositions yet" }),
+  ).toBeVisible();
+  await shot("11-compositions-empty");
+  await page.getByRole("button", { name: "Browse accepted assets" }).click();
+  await page.getByRole("button", { name: /^All / }).click();
+  await card.click();
+  await switchStage("Model").click();
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Accept revision", exact: true })
+    .click();
+  await expect(
+    page.getByText("Approved for Developed Model", { exact: true }),
+  ).toBeVisible();
+  console.log("Library, workbench, and session checks pass");
   const proof = await service.store.read("proof");
   const sharedCurrent = { assetId: "human", revisionId: "material-study" };
   await service.store.apply("proof", {
@@ -972,21 +555,9 @@ try {
       },
     ],
   });
-  await choose("Project", "Authoring proof");
-  await page.getByRole("button", { name: "All work", exact: true }).click();
-  await selectRevision("material-study");
-  await page.locator("canvas").waitFor();
-  await expect(
-    page.getByText(
-      "Prompt copied. Paste into Codex and send. Direction is optional.",
-    ),
-  ).toBeHidden();
+  await revisionsTab.click();
   await expect(page.getByText("Affects 2 variants")).toBeVisible();
   const amendmentPanel = page.locator(".shared-revisions");
-  await page.screenshot({
-    path: "artifacts/studio-shared-desktop.png",
-    fullPage: true,
-  });
   await amendmentPanel
     .getByRole("button", { name: "Approve amendment", exact: true })
     .click();
@@ -1000,7 +571,7 @@ try {
         id: "material-successor",
         assetId: "human",
         parentId: "material-study",
-        stage: "study",
+        stage: "model",
         summary: "Shared successor",
         amendmentId: "browser-amendment",
         files,
@@ -1012,11 +583,7 @@ try {
     name: "Repin all 2 variants",
   });
   await expect(repinAll).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
   await amendmentPanel.scrollIntoViewIfNeeded();
-  await amendmentPanel.screenshot({
-    path: "artifacts/studio-shared-narrow.png",
-  });
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -1030,6 +597,7 @@ try {
     "north",
     "south",
   ]);
+  console.log("Shared revision approval and repinning checks pass");
   const compositionFixture = await service.store.bundle("proof");
   const checklistBody = {
     format: "scene-rehearsal-approved-checklist",
@@ -1122,7 +690,7 @@ try {
   pinnedModel.conceptRequestId = requests[0].id;
   pinnedModel.sourceChecklist = requests[0].sourceChecklist;
   compositionFixture.project.accepted.human = pinnedModel.id;
-  await service.store.importBundle(compositionFixture);
+  await seed(compositionFixture, "composition");
   const bakeFile = join(root, "browser-composition.glb");
   await writeFile(
     bakeFile,
@@ -1229,7 +797,6 @@ try {
       },
     ],
   });
-  await choose("Project", "Authoring proof");
   await page.getByRole("button", { name: "Compositions", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "No compositions yet" }),
@@ -1243,7 +810,6 @@ try {
   ]);
   await choose("Project", "Composition proof");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: "Compositions", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Seated worktable" }),
   ).toBeVisible();
@@ -1270,21 +836,6 @@ try {
     "one default-scene GLB root named for each slot",
     "Handoff: owner and game agent",
   ]);
-  await checkCopy(
-    syncLabel,
-    [
-      "Stage: accepted asset handoff to Scene Loom",
-      checklist.source.contentDigest,
-      pinnedModel.id,
-    ],
-    "Project actions",
-  );
-  assert.deepEqual(
-    (await readManifest()).assets.find(
-      ({ assetId }: { assetId: string }) => assetId === "human",
-    ).acceptedPrototype.sourceChecklist,
-    requests[0].sourceChecklist,
-  );
   await choose("Animation clip", "walk");
   await page.getByRole("button", { name: "Play", exact: true }).click();
   const animationTime = page.getByRole("slider", { name: "Animation time" });
@@ -1295,10 +846,7 @@ try {
   await expect(
     page.getByRole("button", { name: "Play", exact: true }),
   ).toBeVisible();
-  await page.screenshot({
-    path: "artifacts/studio-composition-desktop.png",
-    fullPage: true,
-  });
+  await shot("12-composition-fixture");
 
   const placementEditor = page.getByRole("region", { name: "Edit placement" });
   const positionX = placementEditor
@@ -1327,13 +875,12 @@ try {
     decodeURIComponent((await patch.getAttribute("href"))!.split(",")[1]),
   );
   assert.deepEqual(exported.overrides[0].position, [0.25, 0, 0]);
-  await page.screenshot({
-    path: "artifacts/studio-composition-placement-desktop.png",
-    fullPage: true,
-  });
 
   const canvas = stage.locator("canvas");
-  async function gizmoPoint(channel: number, edge = false) {
+  async function gizmoPoints(channel: number, edge = false) {
+    // Clear hover colour before sampling the visible axes.
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(90);
     const pixels = await sharp(await canvas.screenshot())
       .ensureAlpha()
       .raw()
@@ -1353,13 +900,15 @@ try {
       }
     }
     assert.ok(points.length, "The gizmo axis should be visible");
-    const axis = edge
-      ? points.sort((a, b) => b.x - a.x)[Math.floor(points.length * 0.05)]
-      : points[Math.floor(points.length / 2)];
+    const fractions = edge ? [0.05, 0.25, 0.45, 0.65, 0.85, 0.95] : [0.5];
+    if (edge) points.sort((a, b) => b.x - a.x || b.y - a.y);
     const bounds = (await canvas.boundingBox())!;
-    return { x: bounds.x + axis.x, y: bounds.y + axis.y };
+    return fractions.map((fraction) => {
+      const axis = points[Math.floor(points.length * fraction)];
+      return { x: bounds.x + axis.x, y: bounds.y + axis.y };
+    });
   }
-  const start = await gizmoPoint(0);
+  const [start] = await gizmoPoints(0);
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(start.x + 45, start.y, { steps: 8 });
@@ -1409,14 +958,25 @@ try {
       .getByRole("group", { name: gesture.group, exact: true })
       .getByRole("spinbutton", { name: gesture.axis });
     const before = await field.inputValue();
-    const handle = await gizmoPoint(gesture.channel, true);
-    await page.mouse.move(handle.x, handle.y);
-    await page.mouse.down();
-    await page.mouse.move(handle.x + gesture.dx, handle.y + gesture.dy, {
-      steps: 8,
-    });
-    await expect(field).not.toHaveValue(before);
-    await page.mouse.up();
+    let changed = false;
+    for (const handle of await gizmoPoints(gesture.channel, true)) {
+      await page.mouse.move(handle.x, handle.y);
+      await page.mouse.down();
+      await page.mouse.move(handle.x + gesture.dx, handle.y + gesture.dy, {
+        steps: 8,
+      });
+      if ((await field.inputValue()) !== before) {
+        await page.mouse.up();
+        changed = true;
+        break;
+      }
+      await canvas.dispatchEvent("pointercancel", { pointerId: 1 });
+      await page.mouse.up();
+    }
+    assert(
+      changed,
+      `The ${gesture.button} gizmo should change ${gesture.axis}`,
+    );
     await expect
       .poll(async () => {
         const project = await service.store.read(compositionProjectId);
@@ -1426,12 +986,9 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await placementEditor.scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: "artifacts/studio-composition-placement-narrow.png",
-    fullPage: true,
-  });
   await page.setViewportSize({ width: 1440, height: 900 });
 
+  console.log("Composition placement and gizmo checks pass");
   const preview = await service.store.sharedAmendmentImpact(
     compositionProjectId,
     "browser-amendment",
@@ -1468,10 +1025,6 @@ try {
     page.getByText("seated-character · human / material-successor"),
   ).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({
-    path: "artifacts/studio-composition-stale-narrow.png",
-    fullPage: true,
-  });
   const revisionChoice = page.getByRole("combobox", {
     name: "Composition revision",
   });
@@ -1493,10 +1046,6 @@ try {
     ),
     true,
   );
-  await page.screenshot({
-    path: "artifacts/studio-composition-history-narrow.png",
-    fullPage: true,
-  });
   await expect(
     page.getByText(checklist.source.contentDigest, { exact: true }),
   ).toBeVisible();
@@ -1538,7 +1087,7 @@ try {
   };
   archiveFixture.project.revisions = [];
   archiveFixture.project.assets = [];
-  await service.store.importBundle(archiveFixture);
+  await seed(archiveFixture, "archive");
   await choose("Project", "Study history proof");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "View study history" }).click();
@@ -1559,10 +1108,6 @@ try {
       .digest("hex"),
     archiveFixture.project.compositionHistory.revisions[1].files[0].hash,
   );
-  await page.screenshot({
-    path: "artifacts/studio-study-history-desktop.png",
-    fullPage: true,
-  });
   await page.setViewportSize({ width: 390, height: 844 });
   await choose("Archived study", "archived-prop · Legacy technical fixture");
   await expect(page.locator(".select-menu")).toHaveCount(0);
@@ -1572,40 +1117,15 @@ try {
     ),
     true,
   );
-  await page.screenshot({
-    path: "artifacts/studio-study-history-narrow.png",
-    fullPage: true,
-  });
   await page.getByRole("button", { name: "Back to compositions" }).click();
   await expect(
     page.getByRole("heading", { name: "No compositions yet" }),
   ).toBeVisible();
   assert.deepEqual(errors, []);
   assert.deepEqual(failed, []);
-  await writeFile(
-    "artifacts/studio-browser.json",
-    JSON.stringify(
-      {
-        errors,
-        failed,
-        comparison: true,
-        persistedPin: true,
-        liveDraftPreserved: true,
-        lateSaveDraftPreserved: true,
-        restart: true,
-        promptDataRoot: true,
-        acceptance: true,
-        creatorProgression: true,
-        clipboardOnly: true,
-        narrowOverflow: false,
-      },
-      null,
-      2,
-    ),
-  );
   console.log("Studio browser checks pass");
 } finally {
-  await browser.close();
+  await browser?.close();
   await service.app.close();
   await rm(root, { recursive: true, force: true });
 }

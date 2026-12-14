@@ -177,7 +177,14 @@ try {
   const initialVersion = selectedIds.length;
   if (fullFlow) {
     await page.goto(origin + "/revision/" + revision);
-    const panel = page.getByRole("region", { name: "Scene checklist" });
+    const modernReview = page
+      .getByRole("complementary", { name: "Scene inspector" })
+      .getByRole("button", { name: "Review", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Scene checklist" });
+    const region = page.getByRole("region", { name: "Scene checklist" });
+    await modernReview.or(region).first().waitFor();
+    if (await modernReview.isVisible()) await modernReview.click();
+    const panel = dialog.or(region);
     for (const label of [
       "Workshop floor",
       "Workbench",
@@ -191,7 +198,9 @@ try {
     await panel
       .getByRole("button", { name: "Finalize selected suggestions" })
       .click();
-    await expect(panel.getByText(/Checklist finalized/)).toBeVisible();
+    await expect(
+      panel.getByText(/(?:Checklist finalized|Finalized ·)/),
+    ).toBeVisible();
   } else {
     for (const [version, itemId] of selectedIds.entries())
       assert.equal(
@@ -263,15 +272,22 @@ try {
   assert.equal(request.assetId, "bench");
   assert.equal(request.spec.placements[0].id, "bench-by-door");
   await page.goto(foundryUrl);
+  await page
+    .locator(".asset-card")
+    .filter({ hasText: /bench/i })
+    .first()
+    .click();
+  await page.getByRole("tab", { name: "Revisions" }).click();
   await page.screenshot({
     path: "artifacts/studio-checklist-desktop.png",
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = page
-    .locator(".inspector")
+    .locator(".workbench-inspector")
     .getByRole("button", { name: "Rehearsal concepts", exact: true });
   await expect(panel).toBeVisible();
+  await page.getByRole("button", { name: "Expand inspector" }).click();
   await panel.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "artifacts/studio-checklist-narrow.png" });
   assert.equal(
@@ -446,6 +462,7 @@ try {
     );
     await loom.development(false);
     await foundry.app.close();
+    foundry = undefined;
     const offline = await loom.gate();
     assert.equal(offline.rehearsal, "approved");
     assert.equal(offline.mode, "strict");

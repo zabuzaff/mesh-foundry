@@ -846,10 +846,13 @@ integration: try {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`http://127.0.0.1:${foundryPort}`);
+    await page.locator(".asset-card").first().click();
+    await page.getByRole("tab", { name: "Revisions" }).click();
     await page
-      .locator(".revision-trail button")
-      .filter({ hasText: "r1" })
+      .locator(".revision-timeline button")
+      .filter({ has: page.getByText("r1", { exact: true }) })
       .click();
+    await page.getByRole("tab", { name: "Files" }).click();
     await page
       .getByRole("button", { name: "Reference renders", exact: true })
       .click();

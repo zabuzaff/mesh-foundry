@@ -9,7 +9,8 @@ The creative loop is planning → Scene Loom → Mesh Foundry → Scene Loom →
 ## Agreed workflow
 
 - Project → asset category → asset. Each asset progresses independently: 2D Concept → explicit creator approval of that revision → 3D Prototype → explicit creator approval of that revision → Developed Model. Same-stage improvements remain available before approval. New revisions preserve their source link and never approve themselves. Stage approval does not guarantee production readiness.
-- Project → animation workspace. Review reusable clips and simple compositions using referenced asset revisions.
+- Open the asset library by project and category. Inspect the newest revision in its stage, switch between Concept, Prototype and Model, or open an exact earlier revision from the inspector. Review reusable clips in the workbench playback dock and compare revisions on the same camera and clock.
+- Open Compositions from the navigation rail. Review baked clips, placement and clearance using exact referenced revisions.
 - Prompt in Codex → agent produces a revision → studio updates → inspect and annotate → agent revises → owner accepts explicitly.
 - First feedback tools: side-by-side comparison and clicking a model location to attach feedback. General text feedback remains available. Sliders are deferred until a concrete need justifies them.
 - Copy-ready prompts identify exact work and instruct a new chat to read current decisions, source and feedback.

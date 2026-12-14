@@ -256,9 +256,9 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(foundryUrl);
   await expect(
-    page.getByText("Development mode", { exact: true }),
+    page.getByRole("button", { name: "Service status · Live · Development" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Open in 3D Prototypes" }).click();
+  await page.locator(".asset-card").first().click();
   await expect(
     page.getByRole("button", { name: "Copy developed model prompt" }),
   ).toBeVisible();
@@ -277,7 +277,9 @@ try {
   assert.deepEqual(await mode(), offline);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
-    page.getByText("Not live · strict mode", { exact: true }),
+    page.getByRole("button", {
+      name: "Service status · Not live · strict mode",
+    }),
   ).toBeVisible({ timeout: 20000 });
   await expect(
     page.getByRole("button", { name: "Copy developed model prompt" }),

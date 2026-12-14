@@ -1,9 +1,9 @@
-import * as Select from "@radix-ui/react-select";
-import type { Ref } from "react";
+import { Select } from "radix-ui";
+import type { ReactNode, Ref } from "react";
 export type StudioOption = {
   value: string;
   label: string;
-  description?: string;
+  description?: ReactNode;
   disabled?: boolean;
 };
 const empty = "__studio_empty__";
@@ -16,6 +16,7 @@ export function StudioSelect({
   placeholder = "Choose",
   variant = "quiet",
   triggerRef,
+  onOpenChange,
 }: {
   label: string;
   value: string;
@@ -23,14 +24,16 @@ export function StudioSelect({
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
-  variant?: "quiet" | "project";
+  variant?: "quiet" | "picker" | "project";
   triggerRef?: Ref<HTMLButtonElement>;
+  onOpenChange?: (open: boolean) => void;
 }) {
   return (
     <Select.Root
       value={value ? "value:" + value : empty}
       onValueChange={(v) => onChange(v === empty ? "" : v.slice(6))}
       disabled={disabled}
+      onOpenChange={onOpenChange}
     >
       <Select.Trigger
         ref={triggerRef}

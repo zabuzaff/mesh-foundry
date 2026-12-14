@@ -1,5 +1,7 @@
 import Fastify from "fastify";
 import statics from "@fastify/static";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { readFile, writeFile, mkdir, unlink, open } from "node:fs/promises";
@@ -16,6 +18,29 @@ export async function makeApp(
   port = 4323,
   staticRoot = resolve("dist"),
 ) {
+  const startedAt = new Date().toISOString();
+  const git = (...args: string[]) => {
+    try {
+      return execFileSync("git", args, {
+        cwd: fileURLToPath(new URL("../", import.meta.url)),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const service = {
+    address: "127.0.0.1",
+    port,
+    pid: process.pid,
+    revision:
+      (git("rev-parse", "--short", "HEAD") || "unknown") +
+      (git("status", "--porcelain") ? "+uncommitted" : ""),
+    dataRoot: resolve(root),
+    startedAt,
+  };
   const store: Store = new Store(
     root,
     (target) => references.generationSource(target),
@@ -67,6 +92,9 @@ export async function makeApp(
     )
       return reply.code(401).send({ error: "Review authentication required" });
   });
+  app.get("/api/service", async (_req, reply) =>
+    reply.header("Cache-Control", "no-store").send(service),
+  );
   app.get("/api/session", async () => ({ token: ownerToken, dataRoot: root }));
   app.get("/api/projects", async () => store.list());
   app.get("/agent/projects", async () => store.list());

@@ -1161,3 +1161,30 @@ revisions, feedback, decisions, asset specs and owner acceptance records are
 unchanged. Evidence and mutation input remain in ignored
 `artifacts/arena-entry-intake-r4/`. Both new prototypes await owner review;
 no acceptance transferred automatically.
+
+## Glass studio build 01 — 2026-12-14
+
+Rebuilt the studio around the approved vvd mockup with the shared glass shell,
+asset library, staged workbench, playback dock, revision inspector and
+composition workspace. Generated the workshop backdrop and stored the WebP
+and full-quality PNG in public. The viewer uses Rehearsal stage lighting and
+measures model height from the loaded geometry.
+
+Reusable clips are in the dock and revision prompts are in the inspector
+actions. Feedback resolution continues through the existing agent operation.
+The only server addition is the read-only service metadata endpoint. Review
+and composition data still use the existing routes and schemas.
+
+Reviewed the approved mockup in Chrome and inspected 15 renders from a
+disposable Foundry library seeded through the CLI. A pre-existing service
+occupied the requested screenshot port 4325, so capture ran on port 4326 and
+the temporary instance was stopped. Screenshots cover desktop library and
+workbench states, the service and acceptance dialogs, compositions and the
+375 × 812 phone layout. The independent review prompted targeted changes to
+revision locking, rail return, shortcut handling, clip defaults and linked
+service liveness.
+
+Verification passed for typecheck, 32 unit tests, formatting, the production
+build and the port 4324 browser suite. Isolated checklist intake, the full
+three-tool workflow, Development mode and real reference rendering and handoff
+also passed. Vite reported a bundle-size warning.

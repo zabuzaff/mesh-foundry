@@ -1,8 +1,34 @@
+import { Check, CircleAlert, CircleDashed, Clock } from "lucide-react";
 import { useState } from "react";
 import type { Project } from "../shared/schema";
 import { referenceViews } from "../shared/reference-views";
 import { StudioSelect } from "./Select";
 import { Disclosure } from "./MotionUI";
+
+function ReferenceStatus({ status }: { status: string }) {
+  const state =
+    status === "completed"
+      ? "Accepted"
+      : status === "failed" || status === "interrupted"
+        ? "Open"
+        : status === "cancelled"
+          ? "Not started"
+          : "Candidate";
+  const Icon =
+    state === "Accepted"
+      ? Check
+      : state === "Open"
+        ? CircleAlert
+        : state === "Not started"
+          ? CircleDashed
+          : Clock;
+  return (
+    <span className="state reference-state" data-state={state}>
+      <Icon aria-hidden="true" />
+      {status}
+    </span>
+  );
+}
 export function ReferencePanel({
   p,
   revisionId,
@@ -95,7 +121,7 @@ export function ReferencePanel({
           <p className="muted">
             {rs.preset} · GLB{" "}
             {rs.sources.find((s) => s.id === rs.modelFileId)?.hash.slice(0, 12)}{" "}
-            · {rs.status}
+            · <ReferenceStatus status={rs.status} />
           </p>
           {rs.status === "running" && (
             <button onClick={() => mutate(`renders/${rs.id}/cancel`, {})}>
@@ -189,7 +215,7 @@ export function ReferencePanel({
             </p>
             <p className="reference-status">{rs?.label}</p>
             <p>
-              {h.views.join(", ")} · {h.status}
+              {h.views.join(", ")} · <ReferenceStatus status={h.status} />
             </p>
             <p className="muted">Library: {h.target.dataRoot}</p>
             <p>

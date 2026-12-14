@@ -1,133 +1,74 @@
 ---
 name: Mesh Foundry
-description: Scene Loom After Hours visual system for a local asset review studio
+description: Artwork-led vvd glass studio for local asset review
 colors:
-  ground: "#101215"
-  surface: "#15181c"
-  surface-raised: "#1b1f26"
-  surface-hover: "#282e38"
-  card: "#20242b"
-  text: "#edf0f3"
-  muted: "#a2a9b4"
-  soft: "#c8ced8"
+  text: "#f7f6f3"
+  soft: "rgb(247 246 243 / 72%)"
+  faint: "rgb(247 246 243 / 48%)"
+  glass: "rgb(20 22 30 / 38%)"
+  glass-strong: "rgb(18 20 28 / 70%)"
+  edge: "rgb(255 255 255 / 11%)"
+  edge-top: "rgb(255 255 255 / 16%)"
   accent: "#abbcff"
-  accent-hover: "#c0ccff"
-  on-accent: "#101215"
-  line: "#343a45"
-  edge: "#929baa"
-  scrollbar: "#505a6b"
-  danger-surface: "#35262d"
-  danger-text: "#f3cad3"
+  on-accent: "#10131f"
+  accepted: "#8fe6c4"
+  candidate: "#ffd59a"
+  open: "#ff9fb4"
+  waiting: "rgb(255 255 255 / 48%)"
 typography:
-  wordmark:
-    fontFamily: "Syne Variable, sans-serif"
-    fontSize: "28px"
-    fontWeight: 800
-    letterSpacing: "-0.04em"
   headline:
     fontFamily: "Syne Variable, sans-serif"
-    fontSize: "26px"
     fontWeight: 700
-    lineHeight: 1.2
-    letterSpacing: "-0.03em"
-  title:
-    fontFamily: "Syne Variable, sans-serif"
-    fontSize: "16px"
-    fontWeight: 600
-    letterSpacing: "-0.015em"
   body:
-    fontFamily: "DM Sans Variable, sans-serif"
-    fontSize: "13px"
-  label:
-    fontFamily: "DM Sans Variable, sans-serif"
-    fontSize: "11px"
+    fontFamily: "Space Grotesk, sans-serif"
+    fontWeight: 400
+  readout:
+    fontFamily: "JetBrains Mono, monospace"
+    fontWeight: 400
 rounded:
-  control: "6px"
-  card: "10px"
+  canvas: "14px"
+  card: "16px"
+  inspector: "20px"
+  control: "8px"
 spacing:
-  compact: "8px"
-  control: "12px"
-  section: "24px"
-  header: "32px"
-components:
-  button-primary:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.on-accent}"
-    rounded: "{rounded.control}"
-    padding: "13px 18px"
-  button-primary-hover:
-    backgroundColor: "{colors.accent-hover}"
-  button-quiet:
-    textColor: "{colors.muted}"
-    rounded: "{rounded.control}"
-  review-stage:
-    backgroundColor: "{colors.card}"
-    rounded: "{rounded.card}"
+  rail: "60px"
+  status-row: "52px"
+  inspector: "372px"
 ---
 
-# Design System: Mesh Foundry
+# Mesh Foundry glass studio
 
-## Overview
+Mesh Foundry shares the vvd glass shell used by Scene Loom and Scene Rehearsal. Use its own geometry mark and let the concept or model occupy the workbench. The library explains stage progress across assets. The inspector brings the exact revision, feedback, source files and owner actions together.
 
-**Direction: Scene Loom — After Hours.** The owner requested full alignment with the local Scene Loom studio on 2026-11-06, including its fonts, typography, palette and component treatment. This supersedes the earlier proposal to use Scene Loom only as a starting reference.
+## Colour and typography
 
-Use the same confident, artwork-led visual language: graphite ground, cool off-white text, pale blue actions, expressive Syne headings and quiet DM Sans controls. Mesh Foundry remains a local studio for sketches, editable models, revisions, animation and owner review. Its asset worktable supplies the composition; Scene Loom supplies the visual system.
+| Role                       | Value                                |
+| -------------------------- | ------------------------------------ |
+| Text                       | `#f7f6f3`                            |
+| Soft and faint text        | Text at 72% and 48%                  |
+| Glass                      | `rgb(20 22 30 / 38%)` with 20px blur |
+| Strong glass               | `rgb(18 20 28 / 70%)` with 28px blur |
+| Edge and top highlight     | White at 11% and 16%                 |
+| Accent                     | `#abbcff`                            |
+| Accepted and resolved      | `#8fe6c4`                            |
+| Candidate and needs review | `#ffd59a`                            |
+| Open feedback and errors   | `#ff9fb4`                            |
+| Not started                | White at 48%                         |
 
-The implementation was inspected at desktop and 390px widths and independently reviewed. This records the requested direction and verified implementation, not owner acceptance of any creative asset or every rendered detail. Evidence and verification history remain in docs/progress.md. Impeccable's automated engine was unavailable; no automated certification is claimed.
+Use [client/tokens.css](client/tokens.css) for implementation values. Status uses an icon and a word. The phone library condenses stage tracks to icons and retains their text for assistive technology. Use Syne Variable for display headings, Space Grotesk 400/500 for interface text, and JetBrains Mono 400/500 for exact IDs, counts and measurements.
 
-## Colors
+## Shell and motion
 
-client/tokens.css is the implementation source of truth. Its core palette is copied from Scene Loom's current tokens. The frontmatter records those exact values.
+Place a 60px rail along the left and inset the 14px-radius canvas 8px at the top, right and bottom. Keep `overflow: clip` on the canvas so focusing a child cannot scroll it sideways. Put pickers and live service status in a 52px row. Give the desktop inspector 372px where space permits. At 760px and below, open the rail as an overlay and put the inspector in an expandable bottom sheet.
 
-Use ground behind the worktable, surface for the header and inspector, card for model stages, and surface-raised for menus and transport. Surface-hover provides restrained interactive feedback. Primary text uses text; supporting copy uses muted or soft. Keep secondary prose neutral rather than turning the whole interface blue.
+The fixed workshop backdrop and its canvas copy share one image variable and drift over 48 seconds. The canvas slightly deepens the tint so the glass takes its colour from the workshop while keeping labels legible. Use 20px glass for cards and the dock, and 28px strong glass for the inspector, menus, dialogs and notifications.
 
-Accent identifies primary actions, focus, annotation pins and selected checks. Pair accent backgrounds with on-accent text, including browser text selection. Danger messages use danger-surface and danger-text. Borders and dividers use line; scrollbars use scrollbar. State labels must remain readable without distinguishing colors: technical validity, candidate status and owner acceptance are separate concepts.
+Use `cubic-bezier(.2,.9,.25,1.15)` for lifts and `cubic-bezier(.2,.8,.2,1)` for layout transitions. The mark opens or closes the rail over 0.5s on desktop. Stage and inspector selection indicators slide with the active control. Preserve the studio's MotionConfig reduced-motion setting.
 
-## Typography
+## Workbench lighting
 
-Locally hosted **Syne Variable** and **DM Sans Variable** match Scene Loom's font files. Font-face declarations live in client/fonts.css; font files and licenses live in public/fonts. Use variable weights rather than synthesized bold.
+The three.js stage has a transparent clear colour, a warm directional key, a lavender fill and a soft hemispheric light based on Rehearsal. The model sits on a shallow plinth with a diffuse contact shadow and faint floor grid. An amber dashed rule reports height from the model bounds in metres. Front, side and reset views glide around the target in about 650ms. A drag takes over immediately. Compare shares the camera and playback clock. Show the original concept image in a rounded sheet with a deep shadow.
 
-- Wordmark: Syne 800 at 28px, tracking -0.04em; 25px below 1150px and 21px below 650px. Pale blue terminal period, with Mesh Foundry's own geometry mark.
-- Workspace headline: Syne 700 at 26px, line-height 1.2, tracking -0.03em; 24px at narrow widths.
-- Section titles: Syne 600 at 16px, tracking -0.015em.
-- Empty-state headline: Syne 800, clamp(38px, 5vw, 64px), line-height 1.03, tracking -0.025em; 43px at narrow widths.
-- Body and controls: DM Sans, 13px base. Descriptions and feedback use 12px with generous reading line-height; labels and contextual actions use 10–12px. Primary buttons use 11px at weight 650.
+## Review surfaces
 
-Keep long revision identities, asset names and feedback wrapping. Timing/frame readouts use tabular numerals. Avoid display lettering in long-form feedback.
-
-## Layout
-
-The desktop header is 76px high with 32px horizontal padding. The workspace uses a 190px asset rail, flexible central review worktable and 300px inspector. Main padding is 28px 30px. At 1600px and above, rails become 210px/320px and main padding 36px 40px.
-
-At 1150px and below, the rail becomes 170px and the inspector moves below the worktable; connection text recedes. At 650px and below, the workspace stacks, navigation becomes compact, the header wraps and main padding is 24px 15px. Comparison stages stack, controls wrap, and the model retains useful height. Reference thumbnails use three columns, collapsing to one below 600px.
-
-Keep stage tabs and comparison above the models, playback immediately below them, then revision history and reference renders. Feedback belongs in a contextual inspector. Preserve the artwork's space rather than adding dashboard summaries or ornamental sections.
-
-## Elevation & Depth
-
-Tonal layering carries most depth. Menus use `0 12px 30px #0005`; transport uses `0 4px 15px #0002`. Raised surfaces support interactions without competing with the model. Dividers organize review information. Do not add decorative glow or shadows to every container.
-
-Motion follows state: selection surfaces travel, clip/inspector sections unfold, comparison opens alongside the current model, and copy confirmation arrives briefly. Existing transitions remain interruptible. Menus enter over 180ms using cubic-bezier(0.16, 1, 0.3, 1). Honor Mesh Foundry's existing reduced-motion behavior. Never move the model camera as decoration, especially during annotation.
-
-## Shapes
-
-Model stages, reference images and menus use 10px corners. Controls use 6px corners; compact stage labels use 4px. Shape and spacing remain quiet and consistent with Scene Loom. Preserve Mesh Foundry's geometry mark; do not substitute Scene Loom's linked-frame identity.
-
-## Components
-
-- **StudioSelect:** shared Radix-based project, comparison, clip, speed and reference selectors. Quiet trigger, rotating chevron, raised portaled menu, selected check and optional secondary copy. Preserve typeahead, keyboard navigation, Escape, focus restoration, viewport collision handling and constrained scrolling.
-- **Buttons:** Save feedback and empty-state start actions use accent/on-accent. Contextual prompt and viewport actions use quiet neutral treatments. Acceptance stays a separate deliberate action. Disabled controls remain visibly disabled; focus uses a 2px accent outline with 3px offset.
-- **Review stage:** card surface, 10px corners, restrained top labels with exact revision/status. Comparison shares camera and playback time. Neutral material inspection complements the styled view. Preserve loading and explicit viewer-error states.
-- **Transport:** raised surface, compact icon controls and square-cornered 6px play button; separate scrubbing timeline, speed, loop and tabular readout. Stepping is explicitly a 24 fps preview. Preview controls never modify source clips.
-- **Feedback and disclosures:** ground-colored textarea with line border and 6px corners; accent border on focus. Notes remain attached to an exact revision and offer a list alternative to pins. Acceptance, source downloads and decisions use accessible disclosures that preserve drafts and remove closed content from keyboard navigation.
-- **References:** themed selectors, reference thumbnails, neutral destination fields and explicit preview/send actions. Show exact source revision/set and acceptance snapshot. Status/error text remains explicit; rendering or technical validation never accepts a revision.
-- **Empty, error and copy states:** bold centered Syne empty headline with concise studio instructions; danger-surface banner for errors; transient accent/on-accent copy toast. Preserve the last good revision when jobs or connections fail.
-
-## Do's and Don'ts
-
-- Do follow Scene Loom's actual visual tokens, font weights, menu craft and quiet contextual controls when adding surfaces.
-- Do retain Mesh Foundry's product language, editable-source workflow, revision identity and explicit owner decisions.
-- Do inspect actual desktop and narrow renders with realistic assets, long feedback and open menus; exercise comparison, keyboard controls and annotations.
-- Don't treat test passes, reference generation or this design-system refresh as creative acceptance.
-- Don't introduce dashboard metrics, marketing sections, decorative motion or color-only status.
-- Don't silently replace accepted revisions, move annotation pins across changed geometry, or import Scene Loom's storyboard behavior into the asset worktable.
+Keep the open revision ID visible in its view and the revision trail. Stage markers distinguish the newest candidate from the current stage approval. The Review tab keeps numbered notes with the exact revision. Revisions holds the trail and its linked work. Files contains exact downloads, render sets and Scene Loom handoff. The confirmation names the exact asset, stage and revision. Copy confirmation appears on the action for about 1.4 seconds and in a bottom-centred Sonner toast above dialogs.
